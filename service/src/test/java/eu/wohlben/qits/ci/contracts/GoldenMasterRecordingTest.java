@@ -12,6 +12,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.response.Response;
 import jakarta.inject.Inject;
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -595,6 +596,41 @@ class GoldenMasterRecordingTest {
     }
   }
 
+  /** Whether {@code e}'s cause chain holds a socket read timeout. */
+  private static boolean readTimedOut(Throwable e) {
+    for (Throwable t = e; t != null; t = t.getCause()) {
+      if (t instanceof SocketTimeoutException) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The threads inside this application's own code at the moment of a timed-out call, each with
+   * its state and its innermost frames, innermost first: where the unanswered request is stuck.
+   */
+  static String stuckRequestThreads() {
+    StringBuilder out = new StringBuilder();
+    for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
+      Thread thread = entry.getKey();
+      StackTraceElement[] frames = entry.getValue();
+      if (thread == Thread.currentThread()
+          || Stream.of(frames).noneMatch(f -> f.getClassName().startsWith("eu.wohlben.qits.ci."))) {
+        continue;
+      }
+      out.append(out.isEmpty() ? "" : " || ")
+          .append(thread.getName())
+          .append(" [")
+          .append(thread.getState())
+          .append("]: ");
+      for (int i = 0; i < Math.min(frames.length, 25); i++) {
+        out.append(i == 0 ? "" : " < ").append(frames[i]);
+      }
+    }
+    return out.isEmpty() ? "no thread is inside qits-ci's code" : out.toString();
+  }
+
   private static void check(Path golden, String actual, boolean update, List<String> failures) {
     String failure = GoldenFiles.check(golden, actual, update, UnaryOperator.identity());
     if (failure != null) {
@@ -647,8 +683,28 @@ class GoldenMasterRecordingTest {
       // As a browser sends a body-less call: RestAssured would otherwise add a form content type.
       request = request.noContentType();
     }
-    Response response =
-        request.when().request(interaction.method(), expand(interaction.path(), params));
+    Response response;
+    try {
+      response = request.when().request(interaction.method(), expand(interaction.path(), params));
+    } catch (Exception e) {
+      // Exception, not RuntimeException: REST-assured runs on Groovy, which throws the checked
+      // SocketTimeoutException undeclared, so a RuntimeException catch never sees it (qits-2832).
+      if (!readTimedOut(e)) {
+        throw e;
+      }
+      // qits-2832: a bare `SocketTimeout Read timed out` at this line named neither the call nor
+      // where the provider sat, and a CI run keeps only the log's tail. Say both, in the one line
+      // surefire's summary prints, while the stuck request is still running server-side.
+      throw new AssertionError(
+          interaction.method()
+              + " "
+              + interaction.path()
+              + " in state '"
+              + interaction.state()
+              + "' got no answer within the client's read timeout; "
+              + stuckRequestThreads(),
+          e);
+    }
     String raw = response.asString();
     if (response.statusCode() != interaction.status()) {
       throw new AssertionError(

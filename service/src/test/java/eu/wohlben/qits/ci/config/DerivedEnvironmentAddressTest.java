@@ -236,8 +236,13 @@ class DerivedEnvironmentAddressTest {
           "http://dev-qits-artifacts:8080/artifacts/maven/maven",
           value(config, "qits.artifacts.maven.registry-url"),
           profile);
-      assertEquals("http://dev-qits-system:8080", value(config, "qits.system.url"), profile);
     }
+    // qits-system is the exception under %test (qits-2832): a suite that ends a lease must not wait
+    // on whatever answers dev-qits-system on the machine it runs on.
+    assertEquals(
+        "http://dev-qits-system:8080", value(config("dev", Map.of()), "qits.system.url"), "dev");
+    assertEquals(
+        "http://localhost:1", value(config("test", Map.of()), "qits.system.url"), "test");
   }
 
   @Test
