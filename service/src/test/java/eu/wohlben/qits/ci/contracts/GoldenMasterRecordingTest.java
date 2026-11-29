@@ -686,7 +686,9 @@ class GoldenMasterRecordingTest {
     Response response;
     try {
       response = request.when().request(interaction.method(), expand(interaction.path(), params));
-    } catch (RuntimeException e) {
+    } catch (Exception e) {
+      // Exception, not RuntimeException: REST-assured runs on Groovy, which throws the checked
+      // SocketTimeoutException undeclared, so a RuntimeException catch never sees it (qits-2832).
       if (!readTimedOut(e)) {
         throw e;
       }
