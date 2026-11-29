@@ -183,6 +183,13 @@ and the deferred half ends exactly those by id, so a re-queued run of the same i
 with them; meanwhile the lease stays named for the reconcile's orphan sweep, and the detached token
 for the commission reconciler.
 
+**The lease's `DELETE` never runs on the closing thread (qits-2845).** A run's close is often an
+HTTP request — a cancel, qits-projects cancelling a release request's runs — and `SystemLeases`
+retries a qits-system it cannot connect to for about 30 s, so `CiLeases.end`/`endClosed` take the
+lease id on the caller and hand the `DELETE`, and the token give-back after it, to
+`ci-lease-requests`: the close answers at once, a lease asked later is asked after the end, and a
+failed end is the reconcile's. A suite reads what a close ended after `CiLeases.awaitRequests`.
+
 **The slot's command is `CiSlotSettings.BOOTSTRAP`, carried in the spec's env as
 `QITS_CI_BOOTSTRAP`.** A `LeaseSpec{image, env, user, limits}` has no entrypoint field, so the
 ci-slot image's entrypoint runs `/bin/sh -c "$QITS_CI_BOOTSTRAP"`. `CiSlotSpecs.compose` puts it

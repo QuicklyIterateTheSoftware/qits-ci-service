@@ -187,6 +187,7 @@ class CiSlotHoldTest {
         "a v2 daemon from a pre-deploy lease exits on an Ack version it does not know");
     assertFalse(steps.holdSlot(candidate(RUN)), "a v2 launch is never held");
     steps.runClosed(RUN);
+    awaitLeaseEnds();
 
     assertTrue(calls.contains("DELETE " + leaseOf.get(RUN)), calls.toString());
     assertTrue(sent(daemon).stream().anyMatch(Close.class::isInstance));
@@ -201,6 +202,7 @@ class CiSlotHoldTest {
 
     assertFalse(steps.holdSlot(candidate(RUN)));
     steps.runClosed(RUN);
+    awaitLeaseEnds();
 
     assertTrue(calls.contains("DELETE " + leaseOf.get(RUN)), calls.toString());
     assertTrue(sent(daemon).stream().anyMatch(Close.class::isInstance));
@@ -477,6 +479,7 @@ class CiSlotHoldTest {
             .toList());
 
     steps.runClosed(RELEASE_RUN);
+    awaitLeaseEnds();
     assertEquals(
         1, calls.stream().filter(("DELETE " + lease)::equals).count(), "one DELETE, after phase 2");
     assertTrue(idp.deletedTokens.contains("token-2"), "and the release run's token with it");
@@ -533,6 +536,7 @@ class CiSlotHoldTest {
     registry.reap(holdRowsDaemon);
 
     assertEquals("failed", continueOn(slot));
+    awaitLeaseEnds();
 
     assertTrue(calls.contains("DELETE " + slot.leaseId()), calls.toString());
     assertTrue(idp.deletedTokens.contains("token-1"));
@@ -558,7 +562,16 @@ class CiSlotHoldTest {
     assertTrue(idp.deletedTokens.contains("token-1"));
   }
 
+  /**
+   * A run's lease end, and the token give-back after it, run on {@code ci-lease-requests}
+   * (qits-2845): waited for before they are read.
+   */
+  private void awaitLeaseEnds() {
+    assertTrue(leases.awaitRequests(Duration.ofSeconds(10)), "the lease requests ran");
+  }
+
   private void assertAbandoned(CiStepRunner.HeldSlot slot, ScriptedLeaseDaemon daemon) {
+    awaitLeaseEnds();
     assertTrue(calls.contains("DELETE " + slot.leaseId()), "the held lease is ended: " + calls);
     assertTrue(sent(daemon).stream().anyMatch(Close.class::isInstance), "Close after the Continue");
     assertTrue(daemon.closed());

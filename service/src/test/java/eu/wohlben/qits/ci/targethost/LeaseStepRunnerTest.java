@@ -76,18 +76,24 @@ class LeaseStepRunnerTest {
     }
 
     @Override
-    public void end(String runId, String reason) {
+    public void end(String runId, String reason, Runnable then) {
       ended.add(runId);
       endReasons.add(reason == null ? "none" : reason);
       teardown.add("lease of " + runId);
+      if (then != null) {
+        then.run();
+      }
     }
 
     /** The closed run's lease, ended by its id once its daemon is gone (qits-2572). */
     @Override
-    void endClosed(String runId, UUID leaseId, String reason) {
+    void endClosed(String runId, UUID leaseId, String reason, Runnable then) {
       ended.add(runId);
       endReasons.add(reason == null ? "none" : reason);
       teardown.add("lease " + leaseId);
+      if (then != null) {
+        then.run();
+      }
     }
 
     @Override

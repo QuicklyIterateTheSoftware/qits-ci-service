@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import eu.wohlben.qits.ci.control.CiDaemonPins;
 import eu.wohlben.qits.ci.control.CiRepoRef;
 import eu.wohlben.qits.ci.control.CiRunService;
@@ -18,6 +19,8 @@ import eu.wohlben.qits.ci.entity.CiRunStatus;
 import eu.wohlben.qits.ci.entity.CiTriggerType;
 import eu.wohlben.qits.ci.idp.RunCommissions;
 import eu.wohlben.qits.ci.idp.StubIdp;
+import eu.wohlben.qits.http.QitsHttpClients;
+import io.opentelemetry.api.OpenTelemetry;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -286,11 +289,110 @@ class CiLeasesTest {
     assertTrue(idp.deletedTokens.isEmpty());
 
     steps.runClosed(RUN);
+    // The end, and the token after it, on ci-lease-requests (qits-2845).
+    assertTrue(leases.awaitRequests(Duration.ofSeconds(10)));
 
     assertTrue(calls.contains("DELETE /system/api/leases/" + LEASE), calls.toString());
     assertTrue(idp.deletedTokens.contains(tokenId), "the token is gone at qits-idp");
     assertTrue(leases.launchOf(RUN).isEmpty());
     assertEquals(0, registry.size(), "and the launch is forgotten");
+  }
+
+  /**
+   * qits-2845: a run's close is often an HTTP request thread — {@code POST /ci/api/runs/{id}/cancel}
+   * — and while qits-system is unreachable the {@code DELETE} retries a connect failure to a
+   * non-loopback host for about 30 s. The close answers at once and the end is still attempted, on
+   * {@code ci-lease-requests}. The real client, behind qits-http-core's retry policy, at an address
+   * nothing answers on.
+   */
+  @Test
+  void aRunsCloseAnswersAtOnceWhileQitsSystemIsUnreachable() throws Exception {
+    leases.requestNow(RUN);
+    CompletableFuture<UUID> attempted = unreachableSystem();
+
+    long started = System.nanoTime();
+    steps.runClosed(RUN);
+    Duration took = Duration.ofNanos(System.nanoTime() - started);
+
+    assertTrue(took.compareTo(Duration.ofSeconds(2)) < 0, "the close answered in " + took);
+    assertEquals(LEASE, attempted.get(5, TimeUnit.SECONDS), "and the lease's end is attempted");
+    assertTrue(leases.launchOf(RUN).isEmpty());
+  }
+
+  /**
+   * qits-2845's ordering: the end a close hands {@code ci-lease-requests} comes before any lease
+   * asked after it, and the run's token is given back only once the end was attempted — as when
+   * the {@code DELETE} ran on the closing thread. qits-system holds the {@code DELETE} here until
+   * the test lets it answer.
+   */
+  @Test
+  void aLeaseAskedAfterACloseIsAskedAfterItsEndAndTheTokenGoesAfterIt() throws Exception {
+    leases.requestNow(RUN);
+    RecordingSystem recording = (RecordingSystem) leases.system;
+    CountDownLatch answer = new CountDownLatch(1);
+    recording.endGate = answer;
+
+    long started = System.nanoTime();
+    steps.runClosed(RUN);
+    Duration took = Duration.ofNanos(System.nanoTime() - started);
+    assertTrue(took.compareTo(Duration.ofSeconds(2)) < 0, "the close answered in " + took);
+    // The run queued again, its row holding no lease: the ask goes straight to qits-system.
+    row.leaseId = null;
+    leases.request(RUN);
+    assertTrue(idp.deletedTokens.isEmpty(), "the token waits for the lease's end");
+    assertFalse(calls.contains("DELETE /system/api/leases/" + LEASE), calls.toString());
+
+    answer.countDown();
+    assertTrue(leases.awaitRequests(Duration.ofSeconds(10)));
+    int deleted = calls.indexOf("DELETE /system/api/leases/" + LEASE);
+    assertTrue(deleted >= 0, calls.toString());
+    assertTrue(idp.deletedTokens.contains("token-1"), "the token is gone at qits-idp");
+    assertTrue(
+        calls.lastIndexOf("POST /system/api/leases") > deleted,
+        "the lease asked after the close is asked after its end: " + calls);
+  }
+
+  /** qits-2845: the same for a run with no launch held here, whose row names its lease. */
+  @Test
+  void anEndByTheRunsRowAnswersAtOnceWhileQitsSystemIsUnreachable() throws Exception {
+    leases.requestNow(RUN);
+    leases.forgetLaunch(RUN);
+    CompletableFuture<UUID> attempted = unreachableSystem();
+
+    long started = System.nanoTime();
+    leases.end(RUN);
+    Duration took = Duration.ofNanos(System.nanoTime() - started);
+
+    assertTrue(took.compareTo(Duration.ofSeconds(2)) < 0, "the end answered in " + took);
+    assertEquals(LEASE, attempted.get(5, TimeUnit.SECONDS), "and the lease's end is attempted");
+  }
+
+  /**
+   * A qits-system nothing answers on: the shipped client, wrapped as {@link SystemLeases} wraps it in
+   * the service, at a non-loopback private address nothing routes to, so the retry policy keeps retrying. Answers
+   * the lease each {@code DELETE} was attempted for.
+   */
+  private CompletableFuture<UUID> unreachableSystem() {
+    CompletableFuture<UUID> attempted = new CompletableFuture<>();
+    SystemLeases unreachable =
+        new SystemLeases() {
+          @Override
+          Optional<String> bearer() {
+            return Optional.empty();
+          }
+
+          @Override
+          public Optional<LeaseView> end(UUID leaseId, String reason) {
+            attempted.complete(leaseId);
+            return super.end(leaseId, reason);
+          }
+        };
+    unreachable.systemUrl = "http://10.255.255.1:8080";
+    unreachable.objectMapper = new ObjectMapper();
+    unreachable.clients = QitsHttpClients.of(OpenTelemetry.noop(), null);
+    unreachable.buildClient();
+    leases.system = unreachable;
+    return attempted;
   }
 
   /**
@@ -302,6 +404,7 @@ class CiLeasesTest {
     leases.requestNow(RUN);
 
     leases.end(RUN, SystemLeases.NEVER_DIALLED_BACK);
+    assertTrue(leases.awaitRequests(Duration.ofSeconds(10)));
 
     assertTrue(
         calls.contains("DELETE /system/api/leases/" + LEASE + "?reason=never-dialled-back"),
@@ -777,7 +880,7 @@ class CiLeasesTest {
   @Test
   void aLeaseWithoutTheFieldsReadsThemNull() throws Exception {
     com.fasterxml.jackson.databind.ObjectMapper mapper =
-        new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        new ObjectMapper().findAndRegisterModules();
     SystemLeases.LeaseView older =
         mapper.readValue(
             "{\"id\":\"" + LEASE + "\",\"ownerRef\":\"" + RUN + "\",\"state\":\"RUNNING\"}",
@@ -917,8 +1020,19 @@ class CiLeasesTest {
       return List.of();
     }
 
+    /** When set, a DELETE waits on it before it answers: a qits-system slow to answer. */
+    volatile CountDownLatch endGate;
+
     @Override
     public Optional<LeaseView> end(UUID leaseId) {
+      CountDownLatch gate = endGate;
+      if (gate != null) {
+        try {
+          gate.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+        }
+      }
       calls.add("DELETE /system/api/leases/" + leaseId);
       return Optional.empty();
     }

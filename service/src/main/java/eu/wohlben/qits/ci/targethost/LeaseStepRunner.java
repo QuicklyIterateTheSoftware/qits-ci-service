@@ -786,8 +786,8 @@ public class LeaseStepRunner implements CiStepRunner {
     Optional<CiLeases.Launch> launch = leases.launchOf(runId);
     if (launch.isEmpty()) {
       // No launch held here: its row may still name a lease, which end() reads and ends at once.
-      leases.end(runId, reason);
-      giveBackTokens(runId, commissions.detach(runId), phaseOne);
+      IdpCommissioner.CommissionedToken detached = commissions.detach(runId);
+      leases.end(runId, reason, () -> giveBackTokens(runId, detached, phaseOne));
       return;
     }
     CiLeases.Launch held = launch.get();
@@ -808,8 +808,8 @@ public class LeaseStepRunner implements CiStepRunner {
           } catch (RuntimeException e) {
             LOG.debugf("CI run %s: its daemon could not be reaped: %s", runId, e.getMessage());
           }
-          leases.endClosed(runId, held.leaseId(), reason);
-          giveBackTokens(runId, token, phaseOne);
+          leases.endClosed(
+              runId, held.leaseId(), reason, () -> giveBackTokens(runId, token, phaseOne));
         });
   }
 
@@ -1030,15 +1030,20 @@ public class LeaseStepRunner implements CiStepRunner {
             LOG.debugf(
                 "Held lease %s: its daemon could not be reaped: %s", hold.leaseId(), e.getMessage());
           }
-          leases.endClosed(runId, hold.leaseId(), null);
-          try {
-            commissions.release(token);
-            revokePhaseOne(hold.heldFromRunId());
-          } catch (RuntimeException e) {
-            LOG.warnf(
-                "Held lease %s: its tokens could not be given back: %s",
-                hold.leaseId(), e.getMessage());
-          }
+          leases.endClosed(
+              runId,
+              hold.leaseId(),
+              null,
+              () -> {
+                try {
+                  commissions.release(token);
+                  revokePhaseOne(hold.heldFromRunId());
+                } catch (RuntimeException e) {
+                  LOG.warnf(
+                      "Held lease %s: its tokens could not be given back: %s",
+                      hold.leaseId(), e.getMessage());
+                }
+              });
         });
   }
 

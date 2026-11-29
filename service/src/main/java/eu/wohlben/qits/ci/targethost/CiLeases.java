@@ -95,8 +95,10 @@ import org.jboss.logging.Logger;
  *
  * <h2>Ending ({@link #end})</h2>
  *
- * <p>When the run closes, {@code DELETE /system/api/leases/{id}}. The reconcile also ends every
- * lease of this service's that no live run names, once it is older than {@link #ORPHAN_AFTER} — a
+ * <p>When the run closes, {@code DELETE /system/api/leases/{id}} — on {@code ci-lease-requests}, not
+ * the closing thread (qits-2845), so a cancel answers at once while qits-system is unreachable;
+ * the lease id is taken on the caller, and the run's tokens are given back after the end. The
+ * reconcile also ends every lease of this service's that no live run names, once it is older than {@link #ORPHAN_AFTER} — a
  * request that crashed between asking and recording.
  */
 @ApplicationScoped
@@ -649,8 +651,10 @@ public class CiLeases {
   // --- ending -----------------------------------------------------------------------------------
 
   /**
-   * Ends the run's lease: the one this process holds, or the one its row names. Never throws: a lease
-   * that could not be ended is the reconcile's, which ends every lease no live run names.
+   * Ends the run's lease: the one this process holds, or the one its row names, both read now and the
+   * {@code DELETE} made on {@code ci-lease-requests} (qits-2845). Never throws and never waits for
+   * qits-system: a lease that could not be ended is the reconcile's, which ends every lease no live
+   * run names.
    */
   public void end(String runId) {
     end(runId, null);
@@ -661,6 +665,15 @@ public class CiLeases {
    * run's daemon never dialled back (qits-1809), null for every other end.
    */
   public void end(String runId, String reason) {
+    end(runId, reason, null);
+  }
+
+  /**
+   * {@link #end(String, String)}, then {@code then} — once the {@code DELETE} was attempted, on the
+   * same thread, so what follows a lease's end (the run's tokens given back) still follows it; at
+   * once on the caller when the run names no lease.
+   */
+  public void end(String runId, String reason, Runnable then) {
     Launch launch = launches.remove(runId);
     UUID leaseId = launch == null ? null : launch.leaseId();
     if (leaseId == null) {
@@ -671,9 +684,20 @@ public class CiLeases {
         LOG.debugf("CI run %s: its row could not be read to end its lease: %s", runId, e.getMessage());
       }
     }
-    if (leaseId != null) {
-      endQuietly(leaseId, reason);
+    if (leaseId == null) {
+      runQuietly(then);
+      return;
     }
+    UUID ending = leaseId;
+    offRequestThread(
+        ending,
+        () -> {
+          try {
+            endQuietly(ending, reason);
+          } finally {
+            runQuietly(then);
+          }
+        });
   }
 
   /**
@@ -698,11 +722,58 @@ public class CiLeases {
    * now — with {@code reason} as {@link #end(String, String)} takes it. Never throws.
    */
   void endClosed(String runId, UUID leaseId, String reason) {
-    try {
-      endQuietly(leaseId, reason);
-    } finally {
-      closing.remove(leaseId);
+    endClosed(runId, leaseId, reason, null);
+  }
+
+  /**
+   * {@link #endClosed(String, UUID, String)}, then {@code then}, as {@link #end(String, String,
+   * Runnable)} runs it.
+   */
+  void endClosed(String runId, UUID leaseId, String reason, Runnable then) {
+    offRequestThread(
+        leaseId,
+        () -> {
+          try {
+            endQuietly(leaseId, reason);
+          } finally {
+            closing.remove(leaseId);
+            runQuietly(then);
+          }
+        });
+  }
+
+  private static void runQuietly(Runnable then) {
+    if (then == null) {
+      return;
     }
+    try {
+      then.run();
+    } catch (RuntimeException e) {
+      LOG.warnf(e, "What follows a lease's end failed");
+    }
+  }
+
+  /**
+   * A run's lease end, on {@code ci-lease-requests} rather than the caller (qits-2845). Its callers
+   * are a run's close, and that is often an HTTP request thread — {@code POST
+   * /ci/api/runs/{id}/cancel}, qits-projects cancelling a release request's runs, a superseded run's
+   * cancel at accept — while
+   * {@link SystemLeases} retries a qits-system it cannot connect to for about 30 s: the cancel held
+   * its request that long before it answered. Here the close answers at once, the end is still
+   * attempted straight after, a failed one is the reconcile's ({@link #endQuietly}), and the one
+   * thread keeps every lease request in order — a lease asked for after this end is asked after it.
+   * While this process stops the end runs on the caller, as it always did.
+   */
+  private void offRequestThread(UUID leaseId, Runnable end) {
+    if (!stopping) {
+      try {
+        requests.execute(end);
+        return;
+      } catch (RejectedExecutionException shuttingDown) {
+        LOG.debugf("Lease %s is ended on the caller: this process is stopping", leaseId);
+      }
+    }
+    end.run();
   }
 
   private void endQuietly(UUID leaseId) {
