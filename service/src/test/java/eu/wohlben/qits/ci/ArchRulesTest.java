@@ -5,6 +5,7 @@ import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.junit.ArchTests;
 import eu.wohlben.qits.archrules.HttpClientRules;
+import eu.wohlben.qits.archrules.IdRules;
 
 /**
  * The platform's shared ArchUnit rules over THIS module's classes — {@code service}'s own copy,
@@ -24,4 +25,5 @@ import eu.wohlben.qits.archrules.HttpClientRules;
 class ArchRulesTest {
 
   @ArchTest static final ArchTests HTTP_CLIENTS = ArchTests.in(HttpClientRules.class);
+  @ArchTest static final ArchTests IDS = ArchTests.in(IdRules.class);
 }

@@ -168,7 +168,7 @@ public class BuildSuccessfulPublishTest {
     // The id is the publisher's, in the path — which is what makes a retry a replay rather than a
     // duplicate. A v4 UUID is what the contract fixes.
     UUID eventId = UUID.fromString(puts.get(0).id());
-    assertEquals(4, eventId.version());
+    assertEquals(7, eventId.version());
 
     JsonNode envelope = json.readTree(puts.get(0).body());
     assertEquals("BuildSuccessful", envelope.get("name").asText(), "name doubles as the signature");

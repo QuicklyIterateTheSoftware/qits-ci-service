@@ -10,6 +10,7 @@ import eu.wohlben.qits.ci.dto.CiReportSubmission;
 import eu.wohlben.qits.ci.dto.CiReportSummaryDto;
 import eu.wohlben.qits.ci.entity.CiReport;
 import eu.wohlben.qits.ci.persistence.CiReportRepository;
+import eu.wohlben.qits.id.Ids;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -62,7 +63,7 @@ public class CiReportStore {
     // of deletes at flush, and the unique key on the triple would refuse the new row.
     reports.flush();
     CiReport row = new CiReport();
-    row.id = UUID.randomUUID();
+    row.id = Ids.newId();
     row.runId = runId;
     row.stepIndex = stepIndex;
     row.kind = kind;

@@ -242,6 +242,12 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- eu.wohlben.qits.id.Ids.newId(): CiDaemonRegistry, CiEventController and the bus
+                 events in this module mint ids with it. -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-id-core</artifactId>
+        </dependency>
+        <dependency>
             <groupId>io.rest-assured</groupId>
             <artifactId>rest-assured</artifactId>
             <scope>test</scope>

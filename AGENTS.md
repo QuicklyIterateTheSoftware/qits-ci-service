@@ -2533,6 +2533,10 @@ Keep it that way; do not buffer a step's output whole.
 **PostgreSQL**, provisioned by this repository's own deployment spec and never shared with another
 context's database or migration history.
 
+New ids are UUIDv7: mint them with `eu.wohlben.qits.id.Ids.newId()`; a SQL backfill that mints ids
+uses `uuidv7()`. `UUID.randomUUID()` only for secrets, nonces or kept prefixes, under
+`@RandomUuid` (qits-2910).
+
 **The ordinary rule is back: keep appending, never edit an applied one.** `V2__run_causation.sql`
 and `V3__release_join.sql` are that rule being followed. The second adds the release join's two
 tables — `ci_release_announcement` and `ci_scm_release`, see "The release join" — and touches

@@ -115,7 +115,9 @@
              the driver as a STRING: a driver that moved without the rule would pass a build it
              should fail. -->
         <qits.db-core.version>2026.1107.191249</qits.db-core.version>
-        <qits.arch-rules.version>2026.1113.14706</qits.arch-rules.version>
+        <qits.arch-rules.version>2026.1130.202517</qits.arch-rules.version>
+        <!-- eu.wohlben.qits.id.Ids.newId(): the v7 id generator, qits-2910. -->
+        <qits.id-core.version>2026.1130.202517</qits.id-core.version>
         <!-- The user-story framework (test scope): TokenValidationBootstrapIT is written as a
              @UserStory, so a run of that IT also regenerates service/target/userstories/ — the
              story's documentation, network diagram included — OBSERVED rather than narrated, since
@@ -356,6 +358,12 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-arch-rules</artifactId>
                 <version>${qits.arch-rules.version}</version>
+            </dependency>
+            <dependency>
+                <!-- eu.wohlben.qits.id.Ids.newId(): the v7 id generator every minted id now uses. -->
+                <groupId>${project.groupId}</groupId>
+                <artifactId>qits-id-core</artifactId>
+                <version>${qits.id-core.version}</version>
             </dependency>
             <dependency>
                 <!-- PatientPgDriver, named by config and reached by no code, plus DbRetry, which

@@ -7,6 +7,7 @@ import eu.wohlben.qits.auth.MachineIdentity;
 import eu.wohlben.qits.auth.QitsClaims;
 import eu.wohlben.qits.ci.control.CiEventTriggerService;
 import eu.wohlben.qits.ci.error.BadRequestException;
+import eu.wohlben.qits.id.Ids;
 import io.quarkus.security.ForbiddenException;
 import io.quarkus.security.identity.SecurityIdentity;
 import jakarta.inject.Inject;
@@ -412,7 +413,7 @@ public class CiEventController {
 
   private static String eventId(String supplied) {
     if (supplied == null || supplied.isBlank()) {
-      return UUID.randomUUID().toString();
+      return Ids.newId().toString();
     }
     try {
       return UUID.fromString(supplied.trim()).toString();

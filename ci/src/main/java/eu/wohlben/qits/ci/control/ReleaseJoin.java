@@ -4,6 +4,7 @@ import eu.wohlben.qits.ci.entity.CiReleaseAnnouncement;
 import eu.wohlben.qits.ci.entity.CiScmRelease;
 import eu.wohlben.qits.ci.persistence.CiReleaseAnnouncementRepository;
 import eu.wohlben.qits.ci.persistence.CiScmReleaseRepository;
+import eu.wohlben.qits.id.Ids;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.runtime.LaunchMode;
 import io.quarkus.runtime.StartupEvent;
@@ -22,7 +23,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.function.Supplier;
 import org.jboss.logging.Logger;
 
@@ -326,7 +326,7 @@ public class ReleaseJoin {
         continue;
       }
       CiReleaseAnnouncement owed = new CiReleaseAnnouncement();
-      owed.id = UUID.randomUUID().toString();
+      owed.id = Ids.newId().toString();
       owed.runId = run.runId();
       owed.repoId = run.repoId();
       owed.projectId = run.projectId();
@@ -490,7 +490,7 @@ public class ReleaseJoin {
       return;
     }
     CiScmRelease release = new CiScmRelease();
-    release.id = UUID.randomUUID().toString();
+    release.id = Ids.newId().toString();
     release.repoId = repoId;
     release.repoName = repoName;
     release.version = version;

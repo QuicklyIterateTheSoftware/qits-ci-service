@@ -145,6 +145,11 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- eu.wohlben.qits.id.Ids.newId(): CiReportStore and CiRunService mint ids with it. -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-id-core</artifactId>
+        </dependency>
+        <dependency>
             <!-- The store every @QuarkusTest here boots against. Zonky spawns real postgres
                  binaries as a child process — a maven dependency rather than a container — which is
                  what keeps the clone-alone, docker-free rule true now that this context's store is

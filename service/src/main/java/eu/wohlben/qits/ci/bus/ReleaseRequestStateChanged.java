@@ -2,6 +2,7 @@ package eu.wohlben.qits.ci.bus;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import eu.wohlben.qits.eventstream.QitsEvent;
+import eu.wohlben.qits.id.Ids;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -42,7 +43,7 @@ public record ReleaseRequestStateChanged(
 
   public ReleaseRequestStateChanged {
     if (eventId == null) {
-      eventId = UUID.randomUUID();
+      eventId = Ids.newId();
     }
     branches = branches == null ? null : List.copyOf(branches);
   }

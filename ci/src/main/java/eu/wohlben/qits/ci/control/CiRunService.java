@@ -21,6 +21,7 @@ import eu.wohlben.qits.ci.error.UnavailableException;
 import eu.wohlben.qits.ci.persistence.CiRunRepository;
 import eu.wohlben.qits.ci.persistence.CiStepRepository;
 import eu.wohlben.qits.db.DbRetry;
+import eu.wohlben.qits.id.Ids;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.runtime.LaunchMode;
 import io.quarkus.runtime.ShutdownEvent;
@@ -1562,7 +1563,7 @@ public class CiRunService {
                   List<CiPipeline.CiStepDecl> declared = declaredStepsQuietly(row);
                   for (int i = index; i < declared.size(); i++) {
                     CiStep step = new CiStep();
-                    step.id = UUID.randomUUID().toString();
+                    step.id = Ids.newId().toString();
                     step.runId = row.id;
                     step.stepIndex = i;
                     step.image = stepImage(declared.get(i));
@@ -2634,7 +2635,7 @@ public class CiRunService {
                     }
                     for (int i = row.carriedStepCount(); i < declared.size(); i++) {
                       CiStep step = new CiStep();
-                      step.id = UUID.randomUUID().toString();
+                      step.id = Ids.newId().toString();
                       step.runId = row.id;
                       step.stepIndex = i;
                       step.image = stepImage(declared.get(i));
@@ -3596,7 +3597,7 @@ public class CiRunService {
    */
   private static CiRun newRun(CiRepoRef repo, String branch, String sha) {
     CiRun run = new CiRun();
-    run.id = UUID.randomUUID().toString();
+    run.id = Ids.newId().toString();
     run.repoId = repo.repoId();
     // Null when the candidate carries no public coordinate — the row then reads exactly as every
     // row recorded before this campaign, and every URL built from it is the id-addressed one.
@@ -3646,7 +3647,7 @@ public class CiRunService {
                         return;
                       }
                       CiStep step = new CiStep();
-                      step.id = UUID.randomUUID().toString();
+                      step.id = Ids.newId().toString();
                       step.runId = runId;
                       step.stepIndex = stepIndex;
                       step.image = image;
@@ -5193,7 +5194,7 @@ public class CiRunService {
       }
     }
     CiRun retry = new CiRun();
-    retry.id = UUID.randomUUID().toString();
+    retry.id = Ids.newId().toString();
     retry.repoId = source.repoId;
     retry.projectId = source.projectId;
     retry.repoName = source.repoName;
@@ -5256,7 +5257,7 @@ public class CiRunService {
     // rolled-back attempt leaves no orphaned copies behind.
     for (CarriedStep carried : carry.steps()) {
       CiStep step = new CiStep();
-      step.id = UUID.randomUUID().toString();
+      step.id = Ids.newId().toString();
       step.runId = retry.id;
       step.stepIndex = carried.index();
       step.image = carried.image();

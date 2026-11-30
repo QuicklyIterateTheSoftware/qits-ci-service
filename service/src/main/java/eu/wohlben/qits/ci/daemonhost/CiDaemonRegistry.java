@@ -18,6 +18,7 @@ import eu.wohlben.qits.cidaemon.protocol.RunStep;
 import eu.wohlben.qits.cidaemon.protocol.StepChunk;
 import eu.wohlben.qits.cidaemon.protocol.StepFinished;
 import eu.wohlben.qits.cidaemon.protocol.Stream;
+import eu.wohlben.qits.id.Ids;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.websockets.next.CloseReason;
 import io.quarkus.websockets.next.WebSocketConnection;
@@ -29,7 +30,6 @@ import jakarta.inject.Inject;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
@@ -532,7 +532,7 @@ public class CiDaemonRegistry {
    */
   public String registerLaunch(String runId, String tokenSubject) {
     Objects.requireNonNull(tokenSubject, "a launch is bound to its run's token subject");
-    String daemonId = UUID.randomUUID().toString();
+    String daemonId = Ids.newId().toString();
     launches.put(daemonId, new Launch(daemonId, runId, tokenSubject));
     LOG.debugf("Minted ci-daemon %s for run %s", daemonId, runId);
     return daemonId;
@@ -727,7 +727,7 @@ public class CiDaemonRegistry {
       Map<String, String> env,
       StepListener listener) {
     Launch launch = require(daemonId);
-    String correlationId = UUID.randomUUID().toString();
+    String correlationId = Ids.newId().toString();
     RunStep runStep = new RunStep(correlationId, stepIndex, script, timeoutSeconds, env);
     synchronized (launch) {
       launch.beginStep(stepIndex, listener);

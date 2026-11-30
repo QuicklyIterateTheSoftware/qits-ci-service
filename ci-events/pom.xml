@@ -39,6 +39,11 @@
             <artifactId>qits-eventstream</artifactId>
         </dependency>
         <dependency>
+            <!-- eu.wohlben.qits.id.Ids.newId(): every event record mints its eventId with it. -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-id-core</artifactId>
+        </dependency>
+        <dependency>
             <!-- Plain JUnit 5, not quarkus-junit5: nothing here is a @QuarkusTest. The suite drives
                  plain constructors and the canonical serializer, which needs no container. -->
             <groupId>org.junit.jupiter</groupId>

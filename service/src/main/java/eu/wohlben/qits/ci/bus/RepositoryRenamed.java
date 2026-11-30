@@ -1,6 +1,7 @@
 package eu.wohlben.qits.ci.bus;
 
 import eu.wohlben.qits.eventstream.QitsEvent;
+import eu.wohlben.qits.id.Ids;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -49,7 +50,7 @@ public record RepositoryRenamed(
 
   public RepositoryRenamed {
     if (eventId == null) {
-      eventId = UUID.randomUUID();
+      eventId = Ids.newId();
     }
   }
 
