@@ -117,7 +117,7 @@
         <qits.db-core.version>2026.1107.191249</qits.db-core.version>
         <qits.arch-rules.version>2026.1130.202517</qits.arch-rules.version>
         <!-- eu.wohlben.qits.id.Ids.newId(): the v7 id generator, qits-2910. -->
-        <qits.id-core.version>2026.1130.202517</qits.id-core.version>
+        <qits.id-core.version>2026.1130.203044</qits.id-core.version>
         <!-- The user-story framework (test scope): TokenValidationBootstrapIT is written as a
              @UserStory, so a run of that IT also regenerates service/target/userstories/ — the
              story's documentation, network diagram included — OBSERVED rather than narrated, since
@@ -130,7 +130,7 @@
              qits-db-core and qits-arch-rules above — so the same-string policy applies the day this
              repo consumes a newer reactor, and until then it names the release the mock idp
              actually shipped in. -->
-        <qits.service-mock.version>2026.1106.507</qits.service-mock.version>
+        <qits.service-mock.version>2026.1130.203044</qits.service-mock.version>
         <!-- THE qits CLI PIN, AND IT IS NOT AN ORDINARY LIBRARY VERSION. This artifact's version IS
              the daemons-store coordinate of the `qits` binary, and StepContainerSettings carries that
              string into every step container as $QITS_ARTIFACTS_CLI_VERSION — so THIS LINE DECIDES
@@ -147,14 +147,14 @@
              qits-platform-maintenance moves it like any internal pin, on a maintenance/* branch, and
              THIS repository's own release request is what gates the move. Do not hand-edit it to
              chase a release. -->
-        <qits.platform-access-cli-binary.version>2026.1129.214127</qits.platform-access-cli-binary.version>
+        <qits.platform-access-cli-binary.version>2026.1130.173024</qits.platform-access-cli-binary.version>
         <!-- pact-jvm's JUnit 5 provider, for contracts/ConsumerPactVerificationTest: the version every
              provider on the estate verifies with, so a consumer's pact is read the same way. -->
         <pact.version>4.7.5</pact.version>
         <!-- The other providers' golden masters (qits-1149), test scope: what this repository's
              consumer pacts against qits-projects, qits-githost, qits-artifacts and qits-idp are
              built from (contracts/consumer/). Bumped like every internal pin. -->
-        <qits.projects-golden-masters.version>2026.1128.215603</qits.projects-golden-masters.version>
+        <qits.projects-golden-masters.version>2026.1130.200048</qits.projects-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1109.41303</qits.githost-golden-masters.version>
         <qits.artifacts-golden-masters.version>2026.1124.154841</qits.artifacts-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1127.193523</qits.idp-golden-masters.version>
