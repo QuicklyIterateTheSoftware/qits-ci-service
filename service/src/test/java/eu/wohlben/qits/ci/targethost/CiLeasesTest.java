@@ -759,10 +759,14 @@ class CiLeasesTest {
     assertFalse(steps.endedLeases().containsKey(RUN), "the step seam is told nothing");
   }
 
-  /** Not listed, and the read answers 404: the lease really is gone, and the run is told so. */
+  /**
+   * Not listed, and the read answers 404 for a run already under way: the lease really is gone, and
+   * the run is told so.
+   */
   @Test
   void aLeaseNeitherListedNorReadableIsGone() throws Exception {
     leases.requestNow(RUN);
+    row.status = CiRunStatus.RUNNING;
 
     leases.reconcile();
 
@@ -773,6 +777,117 @@ class CiLeasesTest {
     assertTrue(
         steps.endedLeases().get(RUN).contains("lease " + LEASE + " is gone from qits-system"),
         steps.endedLeases().toString());
+  }
+
+  // --- a lease request qits-system lost (qits-3032) ----------------------------------------------
+
+  /**
+   * Not listed, and the read answers 404 for a run still {@code QUEUED}: the lease was never granted,
+   * qits-system lost it, and the run is asked a new one rather than failed.
+   */
+  @Test
+  void aQueuedRunWhoseLeaseQitsSystemLostIsAskedANewOne() throws Exception {
+    leases.requestNow(RUN);
+    String firstDaemon = leases.launchOf(RUN).orElseThrow().daemonId();
+
+    leases.reconcile();
+    assertTrue(leases.awaitRequests(Duration.ofSeconds(10)));
+
+    assertTrue(calls.contains("forget lease " + LEASE), calls.toString());
+    assertEquals(2, created.size(), "a second lease was asked: " + calls);
+    assertFalse(calls.stream().anyMatch(call -> call.startsWith("claim")), calls.toString());
+    assertFalse(executed.isDone(), "nothing drives the run: it waits for its new lease");
+    assertFalse(steps.endedLeases().containsKey(RUN), "the step seam is told nothing");
+    assertTrue(idp.deletedTokens.contains("token-1"), "the lost lease's token is given back");
+    assertEquals(2, idp.postedTokens.size(), "the new lease carries a token of its own");
+    assertEquals(LEASE, leases.launchOf(RUN).orElseThrow().leaseId());
+    assertFalse(
+        firstDaemon.equals(leases.launchOf(RUN).orElseThrow().daemonId()),
+        "the new lease names a launch of its own");
+  }
+
+  /**
+   * The listing cannot be read: nothing about a lease changes, and a queued run holding no lease is
+   * asked one all the same — before qits-3032 it was asked only behind a readable listing.
+   */
+  @Test
+  void aListingThatFailsStillAsksTheQueuedRunsWithNoLease() {
+    ((RecordingSystem) leases.system).listDown = true;
+    ((StandInRuns) leases.runs).withoutLease = List.of(RUN);
+
+    leases.reconcile();
+    assertTrue(leases.awaitRequests(Duration.ofSeconds(10)));
+
+    assertEquals(1, created.size(), calls.toString());
+    assertEquals(LEASE, leases.launchOf(RUN).orElseThrow().leaseId());
+  }
+
+  /** The queued sweep: a run QUEUED past the bound with no lease is asked one, apart from the reconcile. */
+  @Test
+  void theQueuedSweepAsksALongQueuedRunWithNoLease() {
+    row.createdAt = Instant.now().minus(Duration.ofMinutes(10));
+
+    leases.sweepQueued(Instant.now());
+    assertTrue(leases.awaitRequests(Duration.ofSeconds(10)));
+
+    assertEquals(1, created.size(), calls.toString());
+    assertEquals(LEASE, leases.launchOf(RUN).orElseThrow().leaseId());
+  }
+
+  /** A run queued within the bound is the accept's and the reconcile's still: the sweep leaves it. */
+  @Test
+  void theQueuedSweepLeavesAYoungRunAlone() {
+    row.createdAt = Instant.now();
+
+    leases.sweepQueued(Instant.now());
+    assertTrue(leases.awaitRequests(Duration.ofSeconds(10)));
+
+    assertTrue(created.isEmpty(), calls.toString());
+  }
+
+  /** The queued sweep reads the lease it holds: a 404 is a lost request, and a new one is asked. */
+  @Test
+  void theQueuedSweepAsksANewLeaseForOneQitsSystemLost() {
+    leases.requestNow(RUN);
+    row.createdAt = Instant.now().minus(Duration.ofMinutes(10));
+
+    leases.sweepQueued(Instant.now());
+    assertTrue(leases.awaitRequests(Duration.ofSeconds(10)));
+
+    assertTrue(calls.contains("GET /system/api/leases/" + LEASE), calls.toString());
+    assertTrue(calls.contains("forget lease " + LEASE), calls.toString());
+    assertEquals(2, created.size(), calls.toString());
+  }
+
+  /** A lease qits-system still queues is left to it: the sweep reads it and asks nothing. */
+  @Test
+  void theQueuedSweepLeavesALeaseQitsSystemStillQueues() {
+    leases.requestNow(RUN);
+    row.createdAt = Instant.now().minus(Duration.ofMinutes(10));
+    ((RecordingSystem) leases.system).read =
+        Optional.of(new SystemLeases.LeaseView(LEASE, RUN, "QUEUED", null, null, null, Instant.now()));
+
+    leases.sweepQueued(Instant.now());
+    assertTrue(leases.awaitRequests(Duration.ofSeconds(10)));
+
+    assertEquals(1, created.size(), calls.toString());
+    assertFalse(calls.stream().anyMatch(call -> call.startsWith("forget")), calls.toString());
+    assertFalse(calls.stream().anyMatch(call -> call.startsWith("claim")), calls.toString());
+  }
+
+  /** A grant whose event was lost: the sweep's read observes it, and the run is claimed and driven. */
+  @Test
+  void theQueuedSweepStartsARunWhoseGrantWasMissed() throws Exception {
+    leases.requestNow(RUN);
+    row.createdAt = Instant.now().minus(Duration.ofMinutes(10));
+    ((RecordingSystem) leases.system).read =
+        Optional.of(
+            new SystemLeases.LeaseView(LEASE, RUN, "GRANTED", TARGET, null, null, Instant.now()));
+
+    leases.sweepQueued(Instant.now());
+
+    assertEquals(RUN, executed.get(10, TimeUnit.SECONDS));
+    assertTrue(calls.contains("claim " + RUN + " on " + TARGET), calls.toString());
   }
 
   /** Not listed, and the read answers it ended: the run ends in the lease's own words. */
@@ -1014,9 +1129,15 @@ class CiLeasesTest {
       return read;
     }
 
+    /** A listing that does not answer at all (qits-3032). */
+    volatile boolean listDown;
+
     /** The listing: never this run's lease, as a listing taken before it was asked would be. */
     @Override
     public List<LeaseView> list() {
+      if (listDown) {
+        throw new SystemUnavailable("GET /system/api/leases did not answer", 0);
+      }
       return List.of();
     }
 
@@ -1129,9 +1250,29 @@ class CiLeasesTest {
       return row.leaseId == null ? List.of() : List.of(row);
     }
 
+    /** What the reconcile's queued-without-lease read answers. */
+    volatile List<String> withoutLease = List.of();
+
     @Override
     public List<String> queuedWithoutLease() {
-      return List.of();
+      return withoutLease;
+    }
+
+    /** The one row while it is QUEUED — what the queued sweep walks (qits-3032). */
+    @Override
+    public List<CiRun> queuedRuns() {
+      return row.status == CiRunStatus.QUEUED ? List.of(row) : List.of();
+    }
+
+    /** {@link CiRunService#forgetLease}'s contract on the one row: QUEUED, and naming that lease. */
+    @Override
+    public boolean forgetLease(String runId, UUID leaseId) {
+      calls.add("forget lease " + leaseId);
+      if (!RUN.equals(runId) || row.status != CiRunStatus.QUEUED || !leaseId.equals(row.leaseId)) {
+        return false;
+      }
+      row.leaseId = null;
+      return true;
     }
 
     /** {@link CiRunService#recordOomKills}'s contract on the one row: raised only, this lease only. */
