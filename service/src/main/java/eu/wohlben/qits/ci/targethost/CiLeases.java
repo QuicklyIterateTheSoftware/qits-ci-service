@@ -29,6 +29,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
 /**
@@ -100,6 +101,13 @@ import org.jboss.logging.Logger;
  * the lease id is taken on the caller, and the run's tokens are given back after the end. The
  * reconcile also ends every lease of this service's that no live run names, once it is older than {@link #ORPHAN_AFTER} — a
  * request that crashed between asking and recording.
+ *
+ * <h2>The queued sweep ({@link #sweepQueued}, qits-3032)</h2>
+ *
+ * <p>A run left {@code QUEUED} past {@code qits.ci.target-leases.queued-reask-after} is looked at on
+ * its own, apart from the reconcile: asked again when it holds no lease this process asked, and
+ * asked a new one when qits-system answers 404 for the one it holds — a lease request qits-system
+ * lost is never waited on until a restart.
  */
 @ApplicationScoped
 public class CiLeases {
@@ -124,6 +132,14 @@ public class CiLeases {
   @Inject LeaseStepRunner steps;
 
   @Inject CiSlotHolds holds;
+
+  /** The reconcile's interval: what "the reconcile has stalled" is measured in (qits-3032). */
+  @ConfigProperty(name = "qits.ci.target-leases.reconcile-interval")
+  Duration reconcileInterval = Duration.ofSeconds(30);
+
+  /** How long a run waits QUEUED before the queued sweep looks at it (qits-3032). */
+  @ConfigProperty(name = "qits.ci.target-leases.queued-reask-after")
+  Duration queuedReaskAfter = Duration.ofMinutes(2);
 
   /**
    * The platform's PEM trust bundle, empty until one is held (epic qits-2524, "anchor delivery").
@@ -805,8 +821,9 @@ public class CiLeases {
   /**
    * One pass: every lease of this service's, against every run that holds one. A lease that moved is
    * observed, a run whose lease is gone is told so, a lease no live run names is ended, and a queued
-   * run with no lease is asked one. A listing that could not be read changes nothing — it must never
-   * read as "every lease is gone".
+   * run with no lease is asked one. A listing that could not be read changes nothing about a lease —
+   * it must never read as "every lease is gone" — but the queued runs with no lease are asked one
+   * all the same, as they are when one run's handling throws (qits-3032).
    *
    * <p><b>A lease missing from the listing is confirmed gone by a read of its own</b> (qits-1827).
    * The listing is taken first and the run table read after it, and {@code ci-lease-requests} can
@@ -820,12 +837,46 @@ public class CiLeases {
     if (stopping) {
       return;
     }
+    try {
+      reconcileLeases();
+    } finally {
+      // Not behind the listing (qits-3032): a run that holds no lease is asked one whatever the
+      // listing did, and whatever one run's handling threw above.
+      if (!stopping) {
+        for (String runId : runs.queuedWithoutLease()) {
+          request(runId);
+        }
+      }
+    }
+  }
+
+  /** When the reconcile last read the listing and walked every run against it (qits-3032). */
+  private volatile Instant lastPass = Instant.now();
+
+  /** Why the listing could not be read, while it cannot; null once it can again. */
+  private volatile String listingFailure;
+
+  /** Whether the sweep has already said the reconcile stalled, so it says so once per stall. */
+  private volatile boolean stallReported;
+
+  private void reconcileLeases() {
     List<SystemLeases.LeaseView> listed;
     try {
       listed = system.list();
     } catch (RuntimeException e) {
-      LOG.debugf("Could not list this service's leases; the next pass asks again: %s", e.getMessage());
+      if (listingFailure == null) {
+        LOG.warnf(
+            "Could not list this service's leases; every pass asks again until it can: %s",
+            e.getMessage());
+      } else {
+        LOG.debugf("Could not list this service's leases; the next pass asks again: %s", e.getMessage());
+      }
+      listingFailure = e.getMessage();
       return;
+    }
+    if (listingFailure != null) {
+      LOG.infof("This service's leases can be listed again");
+      listingFailure = null;
     }
     Map<UUID, SystemLeases.LeaseView> byId = new HashMap<>();
     for (SystemLeases.LeaseView lease : listed) {
@@ -868,15 +919,12 @@ public class CiLeases {
     }
     for (CiRun run : runs.leasedRuns()) {
       named.put(run.leaseId, run.id);
-      SystemLeases.LeaseView lease = byId.get(run.leaseId);
-      if (run.status == CiRunStatus.QUEUED && !launches.containsKey(run.id)) {
-        // A lease a previous process asked for: the request ends it and asks a fresh one.
-        request(run.id);
-      } else if (lease != null) {
-        observe(lease);
-      } else if (launches.containsKey(run.id)
-          && Objects.equals(launches.get(run.id).leaseId(), run.leaseId)) {
-        confirmGone(run);
+      // One run's trouble is that run's (qits-3032): it never ends the pass for every other run,
+      // nor the orphan sweep and the queued runs' asks after it.
+      try {
+        reconcileRun(run, byId.get(run.leaseId));
+      } catch (RuntimeException e) {
+        LOG.warnf(e, "CI run %s: the lease reconcile could not settle it this pass", run.id);
       }
     }
     Instant now = Instant.now();
@@ -893,8 +941,20 @@ public class CiLeases {
         endQuietly(lease.id());
       }
     }
-    for (String runId : runs.queuedWithoutLease()) {
-      request(runId);
+    lastPass = Instant.now();
+    stallReported = false;
+  }
+
+  /** One run that holds a lease, against the listing's view of it (null: not listed). */
+  private void reconcileRun(CiRun run, SystemLeases.LeaseView lease) {
+    if (run.status == CiRunStatus.QUEUED && !launches.containsKey(run.id)) {
+      // A lease a previous process asked for: the request ends it and asks a fresh one.
+      request(run.id);
+    } else if (lease != null) {
+      observe(lease);
+    } else if (launches.containsKey(run.id)
+        && Objects.equals(launches.get(run.id).leaseId(), run.leaseId)) {
+      confirmGone(run);
     }
   }
 
@@ -904,6 +964,11 @@ public class CiLeases {
    * live, a just-retried run's {@code QUEUED} lease was reported gone 1.5s after it was asked and
    * the run failed {@code LAUNCH_FAILED} at once. A 404 is gone; an answer is observed, so a {@code
    * QUEUED} lease waits and an ended one ends the run in its own words; no answer changes nothing.
+   *
+   * <p>Gone is two things (qits-3032). A run that is still {@code QUEUED} was never granted the
+   * lease, so nothing of it ever ran: qits-system lost the request — a restart, an OOM kill — and
+   * the run is asked a new lease ({@link #leaseLost}) rather than failed. A run that holds a driver
+   * is told its lease ended, as before.
    */
   private void confirmGone(CiRun run) {
     Optional<SystemLeases.LeaseView> read;
@@ -915,11 +980,150 @@ public class CiLeases {
           run.id, run.leaseId, e.getMessage());
       return;
     }
-    if (read.isEmpty()) {
+    if (read.isPresent()) {
+      observe(read.get());
+    } else if (run.status == CiRunStatus.QUEUED && !drivers.containsKey(run.id)) {
+      leaseLost(run.id, run.leaseId);
+    } else {
       ended(run.id, run.leaseId, "lease " + run.leaseId + " is gone from qits-system");
+    }
+  }
+
+  /**
+   * A {@code QUEUED} run's lease that qits-system holds no more — it answers 404 for it — and that
+   * was never granted (qits-3032): the launch is let go (its daemon reaped, its token given back),
+   * the row forgets the lease, and a new one is asked for. Only for the lease the launch this process
+   * holds names, so a stale read of an older lease changes nothing.
+   */
+  private void leaseLost(String runId, UUID leaseId) {
+    Launch launch = launches.get(runId);
+    if (launch == null || !launch.leaseId().equals(leaseId) || !launches.remove(runId, launch)) {
+      return;
+    }
+    LOG.infof(
+        "CI run %s: qits-system no longer holds its lease %s, which was never granted; asking a new"
+            + " one",
+        runId, leaseId);
+    daemons.reap(launch.daemonId());
+    commissions.release(runId);
+    if (runs.forgetLease(runId, leaseId)) {
+      request(runId);
+    }
+  }
+
+  // --- the queued sweep (qits-3032) -------------------------------------------------------------
+
+  @Scheduled(
+      every = "{qits.ci.target-leases.queued-sweep-interval}",
+      delayed = "{qits.ci.target-leases.queued-sweep-interval}",
+      concurrentExecution = Scheduled.ConcurrentExecution.SKIP,
+      skipExecutionIf = Scheduled.ApplicationNotRunning.class)
+  void sweepQueuedOnSchedule() {
+    sweepQueued(Instant.now());
+  }
+
+  /** Runs the sweep has said it asks again, so it says so once per run, not once per pass. */
+  private final Set<String> reasked = ConcurrentHashMap.newKeySet();
+
+  /**
+   * <b>No run waits QUEUED on a lease request nobody holds</b> (qits-3032). On 2026-12-02/03 runs
+   * sat {@code QUEUED} for 8.5 h and again for 9 h with every CI slot free and no lease ever asked
+   * for them at qits-system, while runs queued after them were asked and ran; only a qits-ci restart
+   * — its boot sweep — asked them again. The reconcile is meant to, but it asks only behind a
+   * listing it could read and a pass that completed.
+   *
+   * <p>So, apart from the reconcile and on a thread of its own, every run {@code QUEUED} for longer
+   * than {@code qits.ci.target-leases.queued-reask-after} is looked at on its own:
+   *
+   * <ul>
+   *   <li>no lease, or a lease this process holds no launch of: asked again ({@link #request}, whose
+   *       one thread makes an ask already pending a no-op);
+   *   <li>the lease this process asked: read ({@code GET /system/api/leases/{id}}). A 404 is a lease
+   *       qits-system lost, and a new one is asked ({@link #leaseLost}); any answer is observed like a
+   *       {@code TargetLeaseChanged}, so a grant whose event was lost starts the run; a read that
+   *       could not be made changes nothing this pass.
+   * </ul>
+   *
+   * <p>It also says, once per stall, when the reconcile has not completed a pass for five of its
+   * intervals — the condition that left those runs waiting, which until now logged nothing above
+   * DEBUG. Never throws.
+   */
+  void sweepQueued(Instant now) {
+    if (stopping) {
+      return;
+    }
+    reportStalledReconcile(now);
+    List<CiRun> queued;
+    try {
+      queued = runs.queuedRuns();
+    } catch (RuntimeException e) {
+      LOG.warnf("The queued sweep could not read the queued runs; the next pass asks again: %s", e.getMessage());
+      return;
+    }
+    Set<String> stillQueued = ConcurrentHashMap.newKeySet();
+    for (CiRun run : queued) {
+      stillQueued.add(run.id);
+      if (run.createdAt != null && run.createdAt.isAfter(now.minus(queuedReaskAfter))) {
+        continue;
+      }
+      try {
+        sweepQueuedRun(run);
+      } catch (RuntimeException e) {
+        LOG.warnf(e, "CI run %s: the queued sweep could not look at it this pass", run.id);
+      }
+    }
+    reasked.retainAll(stillQueued);
+  }
+
+  private void sweepQueuedRun(CiRun run) {
+    if (stopping || drivers.containsKey(run.id)) {
+      return;
+    }
+    Launch launch = launches.get(run.id);
+    if (run.leaseId == null || launch == null || !launch.leaseId().equals(run.leaseId)) {
+      String why =
+          run.leaseId == null
+              ? "holds no lease"
+              : "this process holds no launch of its lease " + run.leaseId;
+      if (reasked.add(run.id)) {
+        LOG.infof(
+            "CI run %s has been QUEUED since %s and %s; asking for its lease again",
+            run.id, run.createdAt, why);
+      } else {
+        LOG.debugf("CI run %s is still QUEUED and %s; asking for its lease again", run.id, why);
+      }
+      request(run.id);
+      return;
+    }
+    Optional<SystemLeases.LeaseView> read;
+    try {
+      read = system.get(run.leaseId);
+    } catch (RuntimeException e) {
+      LOG.debugf(
+          "CI run %s: its lease %s could not be read; the next sweep asks again: %s",
+          run.id, run.leaseId, e.getMessage());
+      return;
+    }
+    if (read.isEmpty()) {
+      leaseLost(run.id, run.leaseId);
     } else {
       observe(read.get());
     }
+  }
+
+  /** Says once per stall that the reconcile has not completed a pass for five of its intervals. */
+  private void reportStalledReconcile(Instant now) {
+    Duration bound = reconcileInterval.multipliedBy(5);
+    Instant last = lastPass;
+    if (stallReported || !last.isBefore(now.minus(bound))) {
+      return;
+    }
+    stallReported = true;
+    String failure = listingFailure;
+    LOG.warnf(
+        "The lease reconcile has not completed a pass since %s%s; the queued sweep asks queued runs"
+            + " their leases meanwhile",
+        last, failure == null ? "" : " (the listing fails: " + failure + ")");
   }
 
   /** For a suite: wait until no lease request is pending on the request thread. */

@@ -2819,6 +2819,14 @@ public class CiRunService {
         .call(() -> runs.listQueuedOldestFirst().stream().filter(run -> run.leaseId == null).map(run -> run.id).toList());
   }
 
+  /**
+   * Every queued run, oldest first, lease or none — what the lease seam's queued sweep walks
+   * (qits-3032), so a run whose lease request was lost is asked again without a restart.
+   */
+  public List<CiRun> queuedRuns() {
+    return QuarkusTransaction.requiringNew().call(runs::listQueuedOldestFirst);
+  }
+
   /** A run's row as it is now, or null — what the lease seam reads a run's lease off. */
   public CiRun runRow(String runId) {
     return QuarkusTransaction.requiringNew().call(() -> runs.findById(runId));
