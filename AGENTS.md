@@ -14,8 +14,9 @@ bare git repos instead of using fixture submodules, the git host is `StubGitHost
 server in the suite, serving those bares as `<base>/git/<repoId>` — and the one seam that needs real
 docker is faked (`FakeCiStepRunner`) rather than skipped.
 
-The Angular client at `service/src/main/webui` remains the sole submodule. Initialise it before an
-image build; qits-eventstream is a normal Maven dependency and must not return as a gitlink.
+This repository has no submodules. The service serves no web client: the platform's one UI is
+qits-landing-app (epic qits-3038). qits-eventstream is a normal Maven dependency and must not
+return as a gitlink.
 
 **`service/` compiles to a GraalVM native image**, the same rule qits-gateway and
 qits-workspace-daemon carry. `.sdkmanrc` names `25.0.2-graalce`, so `sdk env` gives you a
@@ -882,13 +883,12 @@ reads, because that reasoning is exactly what gets left behind when a second lis
 the relay.
 
 **The one cost worth knowing before widening these rows further**: `?repositoryId=` is unbounded when
-`?limit=` is absent, and qits-ci-frontend re-asks without a limit once a limited answer comes back
+`?limit=` is absent, and a client may re-ask without a limit once a limited answer comes back
 full. So the step widening is paid per historical run on that route — one indexed read per run with a
 `startedAt`, which is why `CiRunService.stepsForAll` skips a run that never started rather than
 querying for rows that cannot exist.
 
-**The consumer is qits-ui-components' `QitsStepProgress`**, drawn by both the platform chrome and
-qits-ci-frontend. It matches a timing to its predicted step **by `stepIndex`, never by array
+**The consumer is qits-ui-components' `QitsStepProgress`**, drawn by the platform chrome. It matches a timing to its predicted step **by `stepIndex`, never by array
 position**, because a step is persisted at its end. `stepIndex`/`startedAt`/`finishedAt` on a step
 row and `stepIndex`/`startedAt` on `live` are the contract; both objects are optional on that side,
 so an older qits-ci draws empty bubbles rather than nothing.
@@ -913,9 +913,7 @@ a template, so the listing wins — but a regression there would show up as the 
 and nothing else, so `CiPipelineBoundaryTest` asserts each route resolves to its own envelope rather
 than to a lookup for a run named `active`, `finished` or `queue`. Same for
 `/ci/api/repositories/summary` under `/ci/api/repositories`, which is the easier case (that one has
-no template to lose to). None of them adds a literal Vert.x route, so
-`quarkus.quinoa.ignored-path-prefixes` is unchanged — `/api` already covers them; that was checked
-against the key rather than assumed when `/queue` landed.
+no template to lose to).
 
 **The two run listings are complements, and the predicate is written that way on purpose.**
 `/active` is `status in (QUEUED, RUNNING)` and `/finished` is `status NOT in (QUEUED, RUNNING)` —
@@ -1005,77 +1003,13 @@ every token with a project claim, so `qits:desk`/`qits:desk-admin`, admitted out
 now bound to their own project on the cancel as on the retry. `AgentCancelAccessTest` is its case
 file.
 
-## The Angular client
+## No web client
 
-`service/src/main/webui` is the
-[qits-ci-frontend](https://github.com/QuicklyIterateTheSoftware/qits-ci-frontend)
-submodule, built and served by Quinoa. The path is Quinoa's default `web-ui-dir`, so it is a
-convention rather than a setting, and the four config keys that are settings live in
-`application.properties` under "the Angular client" with their reasoning beside them.
-
-**The `/ci` segment is spelled three times and they move together**: `quarkus.quinoa.ui-root-path`
-here, `quarkus.rest.path` beside it, and the client's own Angular `baseHref` in its `angular.json`.
-The third one is not redundant — the browser resolves the client's asset urls against the document,
-so a baseHref that disagrees with where the app is mounted yields a page that loads and then fetches
-its own javascript from the wrong place.
-
-**What SPA routing must not swallow is listed here, not derived — and `/ci/daemon` is why.** Quinoa's
-fallback is a catch-all under `/ci` and the skip list it *derives* holds exactly two things,
-`quarkus.rest.path` and `quarkus.http.non-application-root-path`. The daemon control socket is
-outside it: `@WebSocket(path = "/ci/daemon")` is a literal that follows neither key.
-
-This file used to argue that made no difference, because websockets-next registers its route at the
-default order while Quinoa's SPA route is near-last, so an upgrade never reaches the SPA handler.
-That is true of the **upgrade** and of nothing else. **Measured on the packaged fast-jar before
-`quarkus.quinoa.ignored-path-prefixes` was set**, a plain `GET /ci/daemon` — no `Upgrade` header —
-and `GET /ci/daemon/nope` each answered **200 `text/html`** with the SPA's `index.html`; the socket
-route claims only the handshake and the fallback took the rest. `/ci/daemon` is a cross-repo machine
-contract (the path of every step's `$QITS_CI_DAEMON_URL`, dialled verbatim by its daemon), and a
-machine client handed a web page parses it as data. The correct answer to a mistyped machine path is
-a 404, which is what it is now.
-
-So the key is set: `quarkus.quinoa.ignored-path-prefixes=/api,/q,/daemon`. Setting it **replaces**
-the derivation instead of extending it, which is why `/api` and `/q` are spelled out again by hand —
-drop either and the API answers mistyped paths with `index.html`. The values are **relative** to
-`ui-root-path` (`/api`, never `/ci/api`); an absolute value matches nothing and fails exactly like an
-unset key, which is the failure that hides. The list moves when any of its three sources moves —
-`quarkus.rest.path`, `quarkus.http.non-application-root-path`, or `CiDaemonSocket`'s `@WebSocket`
-literal — so add a literal route and add its prefix in the same commit.
-
-Ignoring a prefix stops the SPA **reroute**; it does not unregister the real route. The upgrade on
-`/ci/daemon` still works, and `CiPackagedSurfaceIT` asserts it on the packaged artifact, which is
-what keeps that from being a belief. The platform rule this follows in the general case: leave the
-key unset when `quarkus.rest.path` and `quarkus.http.non-application-root-path` name the service's
-whole machine surface, set it the moment a literal exists outside them.
-
-**quarkus-undertow must never join this module's dependencies.** Its presence breaks Quinoa's
-production static serving — the reason qits-artifacts mounts its git host on plain Vert.x routes
-rather than as a servlet (that repo's README). Nothing pulls it in today; `./mvnw -pl service -am
-dependency:tree -Dincludes=io.quarkus:quarkus-undertow` is empty and quarkus-vertx-http is the only
-web stack present. Check that before adding any extension that sounds like a web framework.
-
-**Three places assume the submodule is checked out, and each fails differently:**
-
-- **A build.** An uninitialised gitlink is an *empty directory*, and that is the one case Quinoa
-  treats as a misconfiguration rather than as "no client": `./mvnw verify` stops at `No package.json
-  found in Web UI directory: 'src/main/webui'`. Loud, and it names the cause — but it is why the
-  clone-alone rule at the top of this file now reads "clone **and** `git submodule update --init`".
-- **The image build.** `docker/Dockerfile` does `COPY . .`, so the build context carries whatever the
-  working tree has. The Mandrel builder stage has no node either, which is why that `mvnw` line
-  passes `-Dquarkus.quinoa.package-manager-install=true` and a pinned `node-version` — on the command
-  line rather than in `application.properties`, so a developer machine keeps using its own node.
-- **This repo's own CI.** The CI slot's clone is `--depth 50` and does not recurse, so both
-  phases of `.config/qits/release.yml` initialise the submodule themselves — the `release-request:`
-  slot before the QA image build, the `release:` slot before the publish, each with a
-  `-c submodule.qits-ci-frontend.url` override deriving the sibling's address from
-  `$QITS_CI_REPOSITORY_URL`. Without those lines the step fails on the empty directory, and the run is
-  red for a reason that has nothing to do with the change under test.
-
-Note Quinoa is **disabled by default in test mode**, so no `@QuarkusTest` builds the client and the
-suite's runtime is unchanged. What the SPA is actually served as is proven by `package` plus the
-packaged artifact, not by surefire — concretely, by `CiPackagedSurfaceIT`'s five probes (the
-segment, a deep link, the bare-segment redirect, and the two paths that must answer 404 rather than
-the client). Every claim in this section is a measurement that test now repeats.
+This service serves no web client (epic qits-3038). The host root answers 404. The `/ci` segment is
+spelled in `quarkus.rest.path`, `quarkus.http.non-application-root-path`, `CiDaemonSocket`'s
+`@WebSocket` literal and `routes:` in `.config/qits/deployments.yml`; they move together.
+websockets-next claims only the upgrade handshake, so a plain `GET /ci/daemon` is a 404;
+`CiPackagedSurfaceIT` asserts that and the upgrade on the packaged artifact.
 
 ## The event bus
 
@@ -1563,8 +1497,7 @@ to get right rather than the library's:
 `quarkus-scheduler` (the outbox sweeper's, and now the catch-up sweeper's) arrives transitively with
 the jar and is new to this
 deployable; `quarkus-websockets-next` was already here for the ci-daemon control plane, so the
-client half costs the image nothing. `quarkus-undertow` stays absent — check it with the
-`dependency:tree` line under "The Angular client" after touching this pom.
+client half costs the image nothing.
 
 ## The trigger engine
 
@@ -3098,19 +3031,10 @@ contract, tested where it lives.
   because they only exist once the app is built (the routes' build-time prefixes, the shipped
   datasource EXPRESSIONS — both of them, handed the `QITS_RESOURCE_*` variables rather than the
   datasource keys — Flyway's migrations surviving as resources, SnakeYAML and Panache on a real run,
-  that `/ci/daemon` is on the artifact's router, and — the same argument, applied to Quinoa — **how
-  the client and the machine surface divide `/ci`**). Its pipeline declares no steps, so it needs no
+  that `/ci/daemon` is on the artifact's router, and that mistyped machine paths under `/ci` are
+  404s). Its pipeline declares no steps, so it needs no
   lease; a granted lease and a real container are qits-system's. It also asserts the retired runner
   surface (`/ci/api/runners`, `/ci/runners/socket`) answers 404.
-  The SPA probes are qits-events' list (`docs/project-setup-quinoa-angular.md`), and closing that
-  asymmetry was overdue: `/ci/` serves 200 HTML carrying the client's own `<base href="/ci/">`, a
-  deep link (`/ci/runs/anything`) falls back to `index.html` so the Angular router owns it across a
-  reload, `/ci` redirects 301, and `/ci/api/nope` and a plain `GET /ci/daemon` each answer 404 and
-  **not the client**. The assertion is "not the client" rather than "never HTML" because what comes
-  back is Vert.x' own stock `<h1>Resource not found</h1>`, which is `text/html` and correct — pinning
-  the content type alone would fail against the right behaviour and still pass against the wrong one,
-  since `index.html` is `text/html` too. All five are invisible to surefire by construction (Quinoa
-  is off in test mode), which is exactly why they belong here.
   The `/ci/daemon` assertion is there because websockets-next registers that endpoint at
   *augmentation*: "the extension is native-image supported" is a claim the binary has to prove here,
   and a native build that silently dropped the route would otherwise surface as every run stuck at

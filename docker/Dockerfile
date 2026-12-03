@@ -10,12 +10,7 @@
 #
 # Build from the repo root:
 #
-#     git submodule update --init service/src/main/webui
-#     (cd service/src/main/webui && npm ci && npm run build)
 #     docker build -t qits/ci:latest -f docker/Dockerfile .
-#
-# The init is load-bearing: this image carries the ci client (service/src/main/webui), and the
-# builder stage packages a bundle that was already built.
 #
 # --- this image does NOT run with an empty environment, and that is not a packaging bug ------------
 # `docker run --rm qits/ci:latest` dies before the HTTP listener, on an unresolvable config
@@ -115,50 +110,6 @@ COPY . .
 # at `package` rather than `verify` is what keeps `CiPackagedSurfaceIT` out of the image build; it
 # wants a free port and a writable home, neither of which this stage is the right place to arrange.
 #
-# --- the Quinoa flags, and why this stage no longer builds the client -----------------------------
-#
-# package-manager-install: the Mandrel builder image ships no node at all, so this stage installs its
-# own — from nodejs.org, which a docker build can reach. It lives here rather than in
-# application.properties on purpose: a local or CI `mvnw` build must use the node on PATH, so that no
-# build silently downloads a toolchain. 22.22.0 is the PLATFORM pin, the node every other qits
-# service's builder stage installs and the version a developer's host carries. Note it is
-# deliberately NOT the step container's node: node-docker-base is node:24-alpine, and the bundle this
-# image consumes was built there. The two do not have to agree, because this stage does not build the
-# bundle — the commands below are neutered to `--version`, so the only thing node does here is exist
-# and prove its package manager runs.
-#
-# The three command overrides are the load-bearing part, and the reason this file deviates from the
-# platform's Quinoa recipe (docs/project-setup-quinoa-angular.md in the qits monorepo, which has the
-# builder run the client's real install and build):
-#
-#   service/src/main/webui is qits-spa-ci, and it depends on @qits/ui-components. That package exists
-#   ONLY on the platform's own npm registry (qits-artifacts),
-#   https://registry.qits.$QITS_DOMAIN/artifacts/npm/npm/, which answers 401 without a credential,
-#   and this stage is handed only the Maven one. An install that "worked" here without it would have
-#   resolved the @qits scope against npmjs.org, where that name does not exist and never will.
-#
-# The bundle is therefore built BEFORE this image, by the platform's pipeline step, which holds the
-# npm credential, and arrives in the build context as service/src/main/webui/dist/ (see
-# .dockerignore). `--version` is the null command: it proves the package manager is really there and
-# does nothing else.
-#
-# THIS DOES NOT FAIL QUIETLY. The `test -f` below stops a context with no bundle before the
-# multi-minute native compile, and Quinoa's own build-dir check would stop it after. A forgotten
-# `npm run build` in the step is a red build, not a service that ships without its client. (The same
-# guard covers the case this comment used to describe on its own: a webui submodule that is NOT
-# initialised, which git leaves as an empty directory and Quinoa rejects with `No package.json found
-# in Web UI directory: 'src/main/webui'` — see AGENTS.md, "The Angular client".)
-#
-# --- and why the bundle is copied onto itself first -----------------------------------------------
-# Quinoa does not copy build-dir into target/quinoa/build, it MOVES it, and overlayfs cannot rename a
-# directory that still lives in a LOWER image layer. It answers EXDEV, the JDK falls back to its
-# cross-file-store path, and that path refuses a non-empty directory — the build dies seconds in with
-# `DirectoryNotEmptyException: …/dist/qits-spa-ci/browser`, which names the source and explains
-# nothing. A builder stage that *creates* dist itself is immune by accident; ours arrives by COPY.
-#
-# One `cp` re-materialises it in the layer that is about to move it. It has to be in THIS `RUN` and
-# not a tidier one of its own — a layer boundary is exactly what it is undoing.
-#
 # --- and where the qits jars and Maven Central come from ------------------------------------------
 # Both platform hosts are code plus one input, the public domain (qits-731):
 #
@@ -202,13 +153,6 @@ RUN --mount=type=secret,id=qits-client-id \
            QITS_MAVEN_AUTH_PSW="$(cat /run/secrets/qits-client-secret 2>/dev/null || true)"; \
     export QITS_MAVEN_REPOSITORY_URL="https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven"; \
     export QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$QITS_DOMAIN/mirror/maven/central"; \
-    d=service/src/main/webui/dist/qits-spa-ci/browser; \
-    test -f "$d/index.html" || { \
-      echo "No built client at $d." >&2; \
-      echo "The build context must carry one: run 'npm ci && npm run build'" >&2; \
-      echo "in service/src/main/webui first — this stage cannot, see the Quinoa flags above." >&2; \
-      exit 1; }; \
-    cp -a "$d" "$d.layer" && rm -rf "$d" && mv "$d.layer" "$d" && \
     ./mvnw -B -ntp -s .qits-maven-settings.xml -pl service -am package -Dnative -DskipTests \
       -Daether.enhancedLocalRepository.split=true \
       -Daether.enhancedLocalRepository.splitRemoteRepository=true \
@@ -217,11 +161,6 @@ RUN --mount=type=secret,id=qits-client-id \
       -Daether.syncContext.named.basedir.locksDir=/root/.m2/repository/cached/.locks \
       -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
       -Dquarkus.native.native-image-xmx=4g \
-      -Dquarkus.quinoa.package-manager-install=true \
-      -Dquarkus.quinoa.package-manager-install.node-version=22.22.0 \
-      -Dquarkus.quinoa.package-manager-command.install=--version \
-      -Dquarkus.quinoa.package-manager-command.ci=--version \
-      -Dquarkus.quinoa.package-manager-command.build=--version \
       org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom \
       -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6 \
       -Dcyclonedx.skipNotDeployed=false

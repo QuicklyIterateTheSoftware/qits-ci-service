@@ -20,7 +20,6 @@ removed with it. `SCMPublishCommit` still reaches the trigger engine like every 
 repository that declares `event: SCMPublishCommit` is served by the ordinary grammar — that is a
 capability rather than a leftover — and none does.
 
-    git submodule update --init   # the Angular client at service/src/main/webui
     mvn verify                    # resolves qits-eventstream 1.0.0 from local qits-artifacts
 
 ## Layout
@@ -74,24 +73,9 @@ Beneath the segment sits the kind of surface: `/ci/api/…` for the JSON API
 `/ci/q/openapi`, `/ci/q/swagger-ui` (`quarkus.http.non-application-root-path`, which is outside
 `quarkus.rest.path` and so has to carry the segment separately).
 
-`/` is the **Angular client**: the
-[qits-ci-frontend](https://github.com/QuicklyIterateTheSoftware/qits-ci-frontend) submodule at
-`service/src/main/webui`, built by Quinoa into the packaged artifact and served from it, with deep
-links falling back to `index.html` so the client's own router handles them — `/runs/<id>` and the
-scoped `/<projectSlug>/<category>/<repoName>/runs/<id>` alike. `/ci` and `/ci/` are **404** now: the
-client moved off the segment and nothing else serves the bare prefix (`WebUiRedirect`, which used to
-301 one to the other, is gone with it).
-
-That fallback is a catch-all over the whole port, so what it must **not** swallow is named in
-`quarkus.quinoa.ignored-path-prefixes=/ci`. The values are **absolute** — Quinoa strips the UI root
-before matching, and stripping `/` changes nothing — and one entry is the whole list: a prefix match
-on `/ci` covers `/ci/api`, `/ci/q` and `/ci/daemon`. The key is not optional here and cannot become
-so: Quinoa derives its skip list from `quarkus.rest.path` and `quarkus.http.non-application-root-path`
-only, and with the client at the root the derivation would still leave `/ci/daemon` — a `@WebSocket`
-literal — exposed. websockets-next claims only the upgrade, so before this key existed a plain
-`GET /ci/daemon` answered `200 text/html` with `index.html`, which the machine client on the far
-side parses as data. With it, a mistyped machine path answers 404 and the upgrade is untouched. Add
-a **root-level** wire route, add its prefix.
+This service serves no web client: the platform's one UI is qits-landing-app (epic qits-3038). `/`,
+`/ci` and `/ci/` answer 404. A plain `GET /ci/daemon` (no `Upgrade` header) is a 404 too, since
+websockets-next claims only the upgrade.
 
 Nothing under `/ci/api` repeats `ci` again: the segment already said it. That is the one shape
 change here beyond the prefix, along with runs becoming their own entity (below).
@@ -339,7 +323,7 @@ duration, none of them beginning to fill before its step really started.
 
 **Consumed by qits-ui-components.** `QitsStepProgress` in
 `components/qits-ui-components/qits-ui-components-jslib` reads `expectedStepDurationsMillis` for the
-widths and these two fields for the fills, and qits-ci-frontend draws the same component. It matches
+widths and these two fields for the fills. It matches
 a timing to its predicted step **by `stepIndex`, never by array position**, because qits-ci persists
 a step at its end and a mid-run listing legitimately holds fewer step rows than the pipeline
 declared. Both fields are optional on that side, so an older qits-ci draws a track of empty bubbles
@@ -352,7 +336,7 @@ and a bar whose truthfulness depends on which page you are looking at is worse t
 applied consistently.
 
 **The one real cost, stated rather than discovered.** `GET /ci/api/runs?repositoryId=` is unbounded
-when `?limit=` is absent, and qits-ci-frontend deliberately re-asks without a limit once a limited
+when `?limit=` is absent, and a client may re-ask without a limit once a limited
 answer comes back full. So this widening is paid per historical run on that one route: one indexed
 step read per run with a `startedAt`, plus a few dozen bytes per step on the wire. Still the right
 trade — what is carried is a step's timings and not its logs — but weigh any *further* widening of

@@ -98,8 +98,6 @@ import org.eclipse.microprofile.openapi.annotations.responses.APIResponse;
  * /active}, {@code /finished} and now {@code /queue} — and only JAX-RS' rule that a literal outranks
  * a template keeps them from resolving to a lookup for a run of that name. Each has a case in {@code
  * CiPipelineBoundaryTest}, because a ranking regression surfaces as a client 404 and nothing else.
- * None of them adds a Vert.x route, so {@code quarkus.quinoa.ignored-path-prefixes} is unchanged:
- * {@code /api} already covers the lot.
  */
 @Path("/runs")
 @Produces(MediaType.APPLICATION_JSON)
@@ -241,7 +239,7 @@ public class CiRunController {
    *
    * <p><b>This is the one route where the step widening is paid per historical run, and the figure
    * belongs here beside the unboundedness that causes it.</b> The rows carry {@code steps} now, and
-   * this listing is unbounded when {@code ?limit=} is absent — and qits-ci-frontend deliberately
+   * this listing is unbounded when {@code ?limit=} is absent — and the runs page deliberately
    * re-asks without a limit once a limited answer comes back full. So an absent limit costs one
    * indexed step read per run in the repository's whole history, plus a few dozen bytes per step on
    * the wire. It is still the right trade, because what is carried is a step's two instants and its
@@ -436,8 +434,7 @@ public class CiRunController {
    * <p>{@code /queue} is a literal segment under {@link #getRun}'s template, exactly as {@code
    * /active} and {@code /finished} are, and only JAX-RS' ranking of a literal above a template keeps
    * them apart. {@code CiPipelineBoundaryTest} asserts that rather than assuming it, because the
-   * regression would surface as a client 404 and nothing else. It adds no Vert.x route, so {@code
-   * quarkus.quinoa.ignored-path-prefixes} is unchanged — {@code /api} already covers it.
+   * regression would surface as a client 404 and nothing else.
    */
   @GET
   @Path("/queue")
@@ -580,8 +577,7 @@ public class CiRunController {
    *
    * <p>{@code /finished} is a literal segment, so JAX-RS matches it before {@link #getRun}'s
    * template — the same ranking {@code /active} relies on, asserted rather than assumed in {@code
-   * CiPipelineBoundaryTest}. It adds no Vert.x route of its own, so {@code
-   * quarkus.quinoa.ignored-path-prefixes} is unchanged: {@code /api} already covers it.
+   * CiPipelineBoundaryTest}.
    */
   @GET
   @Path("/finished")

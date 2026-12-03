@@ -177,7 +177,6 @@
         <!-- The frontends' pacts of what @qits/ui-components asks qits-ci for them (qits-1284): one
              jar per frontend, `pacts/<frontend>_qits-ui-components-jslib_qits-ci-service.json`,
              bumped like the rows above when the frontend releases a changed pact. -->
-        <qits.ci-frontend-pacts-qits-ci-service.version>2026.1202.222132</qits.ci-frontend-pacts-qits-ci-service.version>
         <qits.projects-frontend-pacts-qits-ci-service.version>2026.1202.223258</qits.projects-frontend-pacts-qits-ci-service.version>
         <qits.docs-frontend-pacts-qits-ci-service.version>2026.1202.222510</qits.docs-frontend-pacts-qits-ci-service.version>
         <qits.events-frontend-pacts-qits-ci-service.version>2026.1202.142327</qits.events-frontend-pacts-qits-ci-service.version>
@@ -218,10 +217,6 @@
         <failsafe-plugin.version>3.5.4</failsafe-plugin.version>
         <jandex-plugin.version>3.4.0</jandex-plugin.version>
         <lombok.version>1.18.48</lombok.version>
-        <!-- Quinoa is a quarkiverse extension and is not in the platform BOM, so it carries its own
-             version. Used by `service` only; see the dependency's comment there for why 2.8.2 and
-             not the newer 2.8.3. -->
-        <quinoa.version>2.9.2</quinoa.version>
         <lombok-mapstruct-binding.version>0.2.0</lombok-mapstruct-binding.version>
         <mapstruct.version>1.6.3</mapstruct.version>
 
