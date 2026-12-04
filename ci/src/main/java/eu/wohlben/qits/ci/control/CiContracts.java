@@ -21,6 +21,7 @@ import java.util.Set;
  *   routes: { from: src/testing/browser/freezes }
  *   pacts:
  *     qits-projects-service: { packages: [maven] }
+ *   provider: qits-landing-service
  *   mirror:
  *     repository: qits-platform-access-monorepo
  *     framework: pact-js
@@ -29,6 +30,18 @@ import java.util.Set;
  *       qits-workspaces-service:
  *         getAgentActiveProcess: "a live terminal view, not a command"
  * }</pre>
+ *
+ * <h2>{@code provider:} names the provider this repository's consumers pact against (qits-3172)</h2>
+ *
+ * <p>A pact names its provider by repository name, and a provider verifies the pacts named for it.
+ * A repository that takes another's place — qits-githost-goservice replaces qits-githost-service —
+ * is verified against the pacts its consumers already publish for the repository it replaces, so
+ * it declares that name here: {@code provider: qits-githost-service}. Declaring it is also how a Go
+ * repository says it is a pact provider: the Go provider test (qits-integrations-golib's {@code
+ * contracts.Verify}) reads this key and fetches the published pacts of every deployed and rollback
+ * consumer version for that name ({@code qits artifacts fetch deployed-pacts}). A repository that
+ * is verified under its own name may declare its own name. The key names no package and changes
+ * no coordinate: this repository's own pact packages are still named by its own repository name.
  *
  * <h2>{@code mirror:} names the consumer whose pacts must match these (qits-2465)</h2>
  *
@@ -129,6 +142,8 @@ import java.util.Set;
  *     the {@code @routes/<application>} docs site, or null when {@code routes:} is not declared
  * @param mirror the counterpart consumer whose pacts must match these, or null when {@code mirror:}
  *     is not declared
+ * @param provider the repository name this repository is verified as by its consumers' pacts, or
+ *     null when {@code provider:} is not declared
  */
 public record CiContracts(
     String application,
@@ -137,7 +152,8 @@ public record CiContracts(
     String entities,
     String database,
     String routesFrom,
-    Mirror mirror) {
+    Mirror mirror,
+    String provider) {
 
   /** The group every contract package's maven coordinate is in. */
   static final String GROUP = "eu.wohlben.qits";
@@ -156,6 +172,7 @@ public record CiContracts(
   private static final String FROM_KEY = "from";
   private static final String PACKAGES_KEY = "packages";
   private static final String MIRROR_KEY = "mirror";
+  private static final String PROVIDER_KEY = "provider";
   private static final String REPOSITORY_KEY = "repository";
   private static final String FRAMEWORK_KEY = "framework";
   private static final String EXCLUDED_KEY = "excluded";
@@ -388,7 +405,7 @@ public record CiContracts(
       throw new CiConfigException(
           where
               + " must be a mapping of { application, golden-masters, entities, database, routes,"
-              + " pacts, mirror }, got: "
+              + " pacts, mirror, provider }, got: "
               + CiConfigSchema.typeOf(raw));
     }
     refusePublish(map, configPath, KEY);
@@ -401,10 +418,12 @@ public record CiContracts(
             DATABASE_KEY,
             ROUTES_KEY,
             PACTS_KEY,
-            MIRROR_KEY),
+            MIRROR_KEY,
+            PROVIDER_KEY),
         configPath,
         KEY,
-        "'application', 'golden-masters', 'entities', 'database', 'routes', 'pacts' and 'mirror'");
+        "'application', 'golden-masters', 'entities', 'database', 'routes', 'pacts', 'mirror' and"
+            + " 'provider'");
     Object app = map.get(APPLICATION_KEY);
     if (!(app instanceof String application) || !application.matches(APPLICATION)) {
       throw new CiConfigException(
@@ -472,8 +491,28 @@ public record CiContracts(
       }
     }
     Mirror mirror = map.containsKey(MIRROR_KEY) ? mirror(map.get(MIRROR_KEY), configPath) : null;
+    String provider = map.containsKey(PROVIDER_KEY) ? provider(map.get(PROVIDER_KEY), configPath) : null;
     return new CiContracts(
-        application, goldenMasters, pacts, entities, database, routesFrom, mirror);
+        application, goldenMasters, pacts, entities, database, routesFrom, mirror, provider);
+  }
+
+  /**
+   * The {@code provider:} value: a repository name ending in its role, {@link #PROVIDER_REPOSITORY}.
+   */
+  private static String provider(Object raw, String configPath) {
+    if (!(raw instanceof String provider) || !provider.matches(PROVIDER_REPOSITORY)) {
+      throw new CiConfigException(
+          configPath
+              + ": "
+              + KEY
+              + "."
+              + PROVIDER_KEY
+              + " is "
+              + (raw instanceof String ? "'" + raw + "'" : CiConfigSchema.typeOf(raw))
+              + " — it is the repository name this repository's consumers write their pacts"
+              + " against, ending in its role (e.g. qits-githost-service)");
+    }
+    return provider;
   }
 
   /**

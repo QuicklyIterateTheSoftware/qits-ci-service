@@ -17,6 +17,30 @@
 # `sbom:` path with sed. The image is built from `docker/Dockerfile` with the repository root as
 # context, exactly as java-service builds it.
 #
+# CONTRACTS are declared as for every other archetype, in `contracts:`, and the platform's postlude
+# packs and publishes them from the checkout (CiContracts) — in the SAME packages a Java service
+# publishes, so a Java provider verifies a Go consumer's pacts unchanged, and Java and JS consumers
+# read a Go provider's golden masters unchanged:
+#
+#     contracts:
+#       application: qits-githost
+#       # Only when the consumers pact against another repository's name: the one this repository
+#       # replaces. Declaring it also says this repository is a pact provider.
+#       provider: qits-githost-service
+#       golden-masters: { from: golden-masters/, packages: [maven, npm] }
+#       pacts:
+#         qits-idp-service: { packages: [maven] }
+#     artifacts:
+#       - { type: docs, name: "@apidocs/qits-githost", path: docs/openapi.yml }
+#
+# The Go tests write those files: qits-integrations-golib's `contracts` package writes the
+# consumer pacts to `pacts/<consumer>[_<library>]_<provider>.json`, replays and checks the golden
+# masters, and checks `docs/openapi.yml` against the routes (its README says how a service adopts
+# it). The provider test (`contracts.Verify`) reads `contracts.provider` and, when
+# $QITS_DEPLOYED_PACTS_DIR is not set, fetches the published pacts of every deployed and rollback
+# consumer version itself with `qits artifacts fetch deployed-pacts`. That is why the QA step keeps
+# `qits-cli: true`. Pinned pact copies do not count.
+#
 # A service may also publish Go modules of its own (`- { type: go, name: <module>, path: <dir>,
 # sbom: <dir>/.sbom/sbom.json }`); the release step writes their SBOMs and the platform publishes
 # them, as go-library.yml describes.
@@ -84,7 +108,8 @@ release-request:
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret
 
-  # `qits-cli: true` for the deployed-pacts fetch below.
+  # `qits-cli: true` for the deployed pacts: the go.mod-pin fetch below, and the Go provider test,
+  # which fetches them itself for the `contracts.provider` it declares.
   - name: build and test
     timeout-seconds: 2400
     qits-cli: true

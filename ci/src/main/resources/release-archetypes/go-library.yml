@@ -27,6 +27,11 @@
 #
 # Each entry is ONE flow line: the release step reads `name:`, `path:` and `sbom:` with sed.
 #
+# A library makes calls on a service's behalf, so it may also declare `contracts:` as
+# go-service.yml's header shows; its pacts are named by the CONSUMING service, which writes them
+# with the library's kit. A library is no provider, so its QA step does not fetch deployed pacts
+# and needs no `qits-cli: true`.
+#
 # ---------------------------------------------------------------------------------------------
 # WHAT THE PLATFORM ADDS, SO THAT THESE SCRIPTS DO NOT
 #

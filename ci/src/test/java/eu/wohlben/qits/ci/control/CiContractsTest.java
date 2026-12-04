@@ -476,8 +476,8 @@ public class CiContractsTest {
         refused("contracts:\n  application: qits-x\n  route: { from: freezes/ }\n").getMessage();
     assertTrue(
         vocabulary.contains(
-            "'application', 'golden-masters', 'entities', 'database', 'routes', 'pacts' and"
-                + " 'mirror'"),
+            "'application', 'golden-masters', 'entities', 'database', 'routes', 'pacts', 'mirror'"
+                + " and 'provider'"),
         vocabulary);
   }
 
@@ -497,6 +497,44 @@ public class CiContractsTest {
         }) {
       String message = refused(yaml).getMessage();
       assertTrue(message.contains("contracts.routes.from is missing"), message);
+    }
+  }
+
+  // --- provider (qits-3172) ------------------------------------------------------------------------
+
+  @Test
+  public void providerNamesTheRepositoryTheConsumersPactAgainst() {
+    CiContracts declared =
+        contracts(
+            "contracts:\n  application: qits-githost\n  provider: qits-githost-service\n"
+                + "  golden-masters: { from: golden-masters/, packages: [maven, npm] }\n"
+                + "  pacts:\n    qits-idp-service: { packages: [maven] }\n");
+    assertEquals("qits-githost-service", declared.provider());
+    assertEquals(
+        List.of(
+            "eu.wohlben.qits:qits-githost-golden-masters",
+            "@qits/githost-golden-masters",
+            "eu.wohlben.qits:qits-githost-goservice-pacts-qits-idp-service"),
+        declared.packages("qits-githost-goservice").stream().map(Package::name).toList(),
+        "the key moves no coordinate: own pacts keep this repository's name");
+    assertEquals(
+        null,
+        contracts("contracts:\n  application: qits-x\n  golden-masters: { from: g/, packages: [maven] }\n")
+            .provider(),
+        "without the key nothing is declared");
+  }
+
+  @Test
+  public void providerIsARepositoryNameEndingInItsRole() {
+    for (String value : new String[] {"qits-githost", "'Qits-x-service'", "[qits-x-service]", "''"}) {
+      String message =
+          refused(
+                  "contracts:\n  application: qits-x\n  provider: "
+                      + value
+                      + "\n  golden-masters: { from: g/, packages: [maven] }\n")
+              .getMessage();
+      assertTrue(message.contains("contracts.provider is"), message);
+      assertTrue(message.contains("ending in its role"), message);
     }
   }
 
