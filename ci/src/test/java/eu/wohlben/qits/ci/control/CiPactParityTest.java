@@ -213,7 +213,7 @@ public class CiPactParityTest {
         "pact parity between qits-landing-app and qits-platform-access-monorepo fails"
             + " (contracts.mirror):\n"
             + "qits-landing-app's contracts.mirror.framework is 'pact-python' — this qits-ci reads"
-            + " pact-js, pact-jvm",
+            + " pact-go, pact-js, pact-jvm",
         verdict.refusal());
 
     CiPactParity.Verdict undeclared =
@@ -410,5 +410,24 @@ public class CiPactParityTest {
             landing(null, Map.of("qits-ci-service", List.of("listRuns"))),
             cliWithFolds(Map.of("qits-ci-service", List.of("listRuns", "retryRun")), Map.of()));
     assertEquals(2, verdict.refusal().split("\n").length, verdict.refusal());
+  }
+
+  @Test
+  public void pactGoReadsPactV4LikeTheOtherFrameworks() {
+    // epic qits-3101: a Go consumer records with the official pact-go, which writes pact v4.
+    PactParityAdapter adapter = PactParityAdapter.ADAPTERS.get("pact-go");
+    PactParityAdapter.PactFile file =
+        adapter.read(
+            "pacts/qits-x-goservice_qits-ci-service.json",
+            """
+            {"provider": {"name": "qits-ci-service"},
+             "interactions": [
+               {"description": "lists runs",
+                "comments": {"references": {"qits-call": {"operationId": "listRuns"}}}}]}
+            """);
+    assertEquals("pact-go", adapter.framework());
+    assertEquals("qits-ci-service", file.provider());
+    assertEquals(java.util.Set.of("listRuns"), file.operationIds());
+    assertTrue(file.failures().isEmpty(), file.failures().toString());
   }
 }

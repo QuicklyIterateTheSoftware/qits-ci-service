@@ -208,7 +208,7 @@ public record CiArtifact(Type type, String name, Publish publish, Section sectio
               + PUBLISH_KEY
               + ": "
               + value
-              + " — only a maven or npm entry is published by the platform; a docker, daemon or docs"
+              + " — only a maven, npm or go entry is published by the platform; a docker, daemon or docs"
               + " entry is published by its own step");
     }
     Publish publish = value instanceof String keyword ? Publish.of(keyword) : null;
@@ -284,10 +284,17 @@ public record CiArtifact(Type type, String name, Publish publish, Section sectio
    * declaring both {@code npm} and {@code docs} repeats it; that repetition is the point, since the
    * two entries announce two different things arriving at two different addresses. Its publish is a
    * step in the documented repository's own release pipeline like every other type here.
+   *
+   * <p>{@code go} names a Go module the platform publishes to qits-artifacts (epic qits-3101), like
+   * {@code maven} and {@code npm}: {@code if-changed} by default, {@code path:} its module directory.
+   * The name is the module path <b>below the platform's module prefix</b> — {@code
+   * qits-integrations-golib} for {@code qits.<QITS_DOMAIN>/qits-integrations-golib} — because the
+   * prefix holds the platform's domain and no declaration may spell it. The CLI adds the prefix.
    */
   public enum Type {
     NPM("npm", Publish.IF_CHANGED),
     MAVEN("maven", Publish.IF_CHANGED),
+    GO("go", Publish.IF_CHANGED),
     DOCKER("docker", null),
     DAEMON("daemon", null),
     DOCS("docs", null);
@@ -309,6 +316,11 @@ public record CiArtifact(Type type, String name, Publish publish, Section sectio
      */
     public Publish releaseDefault() {
       return releaseDefault;
+    }
+
+    /** Whether the platform uploads an entry of this type itself: maven, npm and go. */
+    public boolean uploaded() {
+      return releaseDefault != null;
     }
 
     /** How a trigger file spells it, and how the wire spells it. */

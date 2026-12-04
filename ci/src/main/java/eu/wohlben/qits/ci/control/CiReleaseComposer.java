@@ -276,7 +276,8 @@ import java.util.Set;
  * export, and the check says so as before.
  *
  * <p><b>Per archetype, not per repository.</b> It is composed for a repository whose {@code
- * release.yml} names {@value #COVERAGE_ARCHETYPE} and for no other, and there is no key to turn it
+ * release.yml} names one of {@link #COVERAGE_ARCHETYPES} — {@code java-service} and, since epic
+ * qits-3101, {@code go-service} — and for no other, and there is no key to turn it
  * off. A repository that replaces the QA slot keeps it: the check goes on the slot's LAST step
  * whichever document the slot came from, because the verify is last in every one of them (a failing
  * step skips everything after it), and it implies the CLI on that step the way a kind file's {@code
@@ -483,6 +484,16 @@ public final class CiReleaseComposer {
   static final String MIGRATION_CHECK_DELIMITER = "QITS_MIGRATION_EOF";
 
   /**
+   * Where every composed step's prelude writes the Go module origin check before running it — see
+   * {@link #goModuleOriginCheck()}. A file for the same reason as {@link #LOCKFILE_CHECK}: the Go
+   * recipes run it again after they set their own environment.
+   */
+  public static final String GO_MODULE_CHECK = "/tmp/qits-go-origins.sh";
+
+  /** The quoted heredoc delimiter the Go module origin check is written through. */
+  static final String GO_MODULE_CHECK_DELIMITER = "QITS_GO_ORIGINS_EOF";
+
+  /**
    * The kinds a QA step's {@code check-outputs:} may name, each with the paths its output lives
    * under: the {@code git status} pathspecs the check reads. They are the paths qits-maintenance
    * commits for the same kind, so "changed here" means "the regeneration would commit something".
@@ -518,11 +529,12 @@ public final class CiReleaseComposer {
   static final String STALE_OUTPUTS_FILE = "/tmp/qits-stale-outputs.tsv";
 
   /**
-   * The release archetype whose QA carries the golden-master coverage check (qits-1940): the recipe
-   * a {@code release.yml} names in {@code archetype:}, never the repository's {@code kind} — the
-   * two vocabularies are not mapped onto each other (qits-1834).
+   * The release archetypes whose QA carries the golden-master coverage check (qits-1940): the
+   * recipe a {@code release.yml} names in {@code archetype:}, never the repository's {@code kind} —
+   * the two vocabularies are not mapped onto each other (qits-1834). The services: {@code
+   * java-service}, and {@code go-service} since epic qits-3101.
    */
-  static final String COVERAGE_ARCHETYPE = "java-service";
+  static final Set<String> COVERAGE_ARCHETYPES = Set.of("java-service", "go-service");
 
   /**
    * The qits-ci property the coverage check's mode is read from, by the caller that composes:
@@ -819,7 +831,7 @@ public final class CiReleaseComposer {
 
   /**
    * The coverage check {@code slots} owes, or null when it owes none: only a repository naming the
-   * {@value #COVERAGE_ARCHETYPE} recipe, whether the QA slot is the recipe's or its own.
+   * {@link #COVERAGE_ARCHETYPES} recipe, whether the QA slot is the recipe's or its own.
    *
    * <p>{@code --no-golden-masters} when the repository's {@code contracts:} declares no golden
    * masters (or there is no section at all): every operation is then uncovered, which is the honest
@@ -831,7 +843,7 @@ public final class CiReleaseComposer {
    * the bare command.
    */
   private static Coverage coverage(CiReleaseSlots slots, CiContracts contracts, boolean gate) {
-    if (!COVERAGE_ARCHETYPE.equals(slots.archetype())) {
+    if (slots.archetype() == null || !COVERAGE_ARCHETYPES.contains(slots.archetype())) {
       return null;
     }
     CiContracts.Source goldenMasters = contracts == null ? null : contracts.goldenMasters();
@@ -1148,6 +1160,17 @@ public final class CiReleaseComposer {
     out.append(migrationVersionCheck());
     out.append(MIGRATION_CHECK_DELIMITER).append('\n');
     out.append("sh ").append(MIGRATION_CHECK).append('\n');
+    // THE GO MODULES, checked before the declared script can build one (epic qits-3101): no go.mod
+    // or go.work builds from a directory outside the checkout, and nothing in the environment turns
+    // off the checksum database or TLS. Silent in a tree with no Go module.
+    out.append("cat > ")
+        .append(GO_MODULE_CHECK)
+        .append(" <<'")
+        .append(GO_MODULE_CHECK_DELIMITER)
+        .append("'\n");
+    out.append(goModuleOriginCheck());
+    out.append(GO_MODULE_CHECK_DELIMITER).append('\n');
+    out.append("sh ").append(GO_MODULE_CHECK).append('\n');
     if (releasePhase) {
       // The qits CLI (qits, which also answers to qits-publish), fetched AT THE VERSION qits-ci
       // PINS and put on PATH for the whole release phase.
@@ -2320,8 +2343,9 @@ public final class CiReleaseComposer {
   /**
    * <b>The migration version check</b> (qits-1669): a POSIX {@code sh} script over every Flyway
    * migration in the tree — a regular file {@code V<digits>__*.sql} under a {@code
-   * src/main/resources/} with a {@code db/} directory somewhere below it, {@code target}, {@code
-   * node_modules} and {@code .git} pruned. Each directory is a lineage of its own, so two services'
+   * src/main/resources/} with a {@code db/} directory somewhere below it, or (a Go repository, epic
+   * qits-3101: the golib migrator reads Flyway's naming) directly in a directory named {@code
+   * migrations}, {@code target}, {@code node_modules} and {@code .git} pruned. Each directory is a lineage of its own, so two services'
    * {@code V5} are no collision. Versions compare as numbers: {@code V057} is {@code V57}.
    *
    * <p><b>Duplicates, always.</b> Two files with one version in one directory fail, naming both and
@@ -2343,7 +2367,7 @@ public final class CiReleaseComposer {
     return """
         # qits-ci: every migration lineage here holds each version once, none behind main's (qits-1669).
         set -eu
-        pattern='(^|/)src/main/resources/(.*/)?db/(.*/)?V[0-9]+__[^/]*\\.sql$'
+        pattern='(^|/)(src/main/resources/(.*/)?db/(.*/)?|migrations/)V[0-9]+__[^/]*\\.sql$'
         # One row per migration, `<dir>|<version>|<file>`, the version without its leading zeros so V057
         # and V57 are the same number, sorted by directory and then numerically by version.
         rows() {
@@ -2410,6 +2434,324 @@ public final class CiReleaseComposer {
           exit 1
         fi
         echo "qits-ci: migration versions checked ($lineages lineages)" >&2
+        """;
+  }
+
+  /**
+   * <b>The Go module origin check</b> (epic qits-3101): a POSIX {@code sh} script that fails when a
+   * Go build here could take code the platform does not serve or cannot verify.
+   *
+   * <p><b>Why it does not read go.sum for hosts.</b> npm's lockfile is an address list, so {@link
+   * #lockfileOriginCheck()} reads it for hosts. A {@code go.sum} is not: it holds module paths and
+   * hashes, and the go command fetches every module through {@code GOPROXY} whatever host its path
+   * names. So the origin is {@code GOPROXY}'s, which the lease sets in one place (qits-3107 sets
+   * the mirror there), and the hashes keep a proxy honest. What can still take code from
+   * elsewhere, or skip the hashes, is refused.
+   *
+   * <p><b>Go reads, not this script</b> (security review): every file is parsed by {@code go mod
+   * edit -json} or {@code go work edit -json}, and the environment is read by {@code go env}, so a
+   * quoted path, a comment inside one, the user's go env file and {@code GOROOT/go.env} are all
+   * seen as go sees them. Refused:
+   *
+   * <ul>
+   *   <li>a {@code replace} with no version (a directory) or a {@code go.work} {@code use}: an
+   *       absolute path always, and a relative one that leaves the checkout or names no directory
+   *       in it, symlinks resolved ({@code cd} and {@code pwd -P}); a path the JSON reader cannot
+   *       decode;
+   *   <li>in {@code GOFLAGS}, split into fields as go splits it, {@code --x} read as {@code -x} and a
+   *       value after {@code =} or in the next field: {@code -insecure} and {@code -modfile} in any
+   *       spelling, and {@code -mod=mod} (the build rewrites go.mod and go.sum — no lockfile is
+   *       rewritten on this platform);
+   *   <li>{@code GOINSECURE}, {@code GONOSUMCHECK} or {@code GONOVERIFY} set;
+   *   <li>by allowlist: a {@code GOPROXY} entry that is not {@code https://…}, {@code direct} or
+   *       {@code off} (any case); a {@code GOSUMDB} other than empty or {@code sum.golang.org} (by
+   *       name or with its official key), optionally followed by an {@code https} address on a
+   *       host under {@code qits.$QITS_DOMAIN} (the mirror's pass-through, qits-3107); a {@code
+   *       GOWORK} other than empty, {@code off} or a {@code go.work} in this checkout, which the
+   *       file loop reads like any other;
+   *   <li>{@code GONOSUMDB}, {@code GOPRIVATE} or {@code GONOPROXY} naming anything but the
+   *       platform's own module prefix, {@code qits.$QITS_DOMAIN}: those modules are published to
+   *       qits-artifacts and are in no public checksum database; every other module is.
+   * </ul>
+   *
+   * <p>A go.mod or go.work on a path with a byte outside {@code [A-Za-z0-9._/@+-]} — a space, a
+   * newline, a glob character, a non-ASCII byte — is refused before anything iterates (security
+   * review): such a name could split or expand in the shell and hide the real file. The script
+   * runs with {@code LC_ALL=C}; find hands each path to a shell as one argument ({@code -exec sh -c
+   * … {} +}, which is NUL-safe where {@code read -d ''} is not POSIX), and that shell checks it with
+   * a {@code case} on the safe bytes. The loop reads that one-path-per-line listing and checks each
+   * path again; no list is word-split.
+   *
+   * <p>A tree with a Go module and no {@code go} command is refused, since nothing can read it. A
+   * missing go.sum entry needs no check here: the go command refuses it under its default {@code
+   * -mod=readonly}. {@code vendor}, {@code target}, {@code node_modules} and {@code .git} are
+   * pruned. Clean, it prints one line when it read a Go module and nothing when there is none, so a
+   * step of another language sees no line about Go and needs no {@code go}.
+   *
+   * <p>Package-private for {@code CiReleaseComposerTest}, which runs it under {@code sh}.
+   */
+  static String goModuleOriginCheck() {
+    return """
+        # qits-ci: every Go module here builds from what GOPROXY serves, hashes checked (epic qits-3101).
+        set -eu
+        : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no Go module origin can be checked}"
+        internal="qits.$QITS_DOMAIN"
+        # Bytes, not characters: every match below is by byte, whatever locale the step runs in.
+        LC_ALL=C
+        export LC_ALL
+        # Every go.mod and go.work. find hands each path to a shell as one argument, so no byte in a name
+        # can split or expand it; that shell checks the path against a safe set of bytes and prints
+        # `file <path>` when it passes, and `unsafe <path, each other byte shown as ?>` when it does not.
+        # So every line of the listing is one path, and a path with a space, a newline, a glob character
+        # or a non-ASCII byte is refused before anything iterates over it.
+        listing=$(find . \\( -name .git -o -name node_modules -o -name target -o -name vendor \\) -prune \\
+          -o -type f \\( -name go.mod -o -name go.work \\) -exec sh -c '
+            for f do
+              case "$f" in
+                *[!A-Za-z0-9._/@+-]*)
+                  printf "unsafe %s\\n" "$(printf "%s" "$f" | tr -c "A-Za-z0-9._/@+-" "?")" ;;
+                *) printf "file %s\\n" "$f" ;;
+              esac
+            done' sh {} + | sort)
+        if [ -z "$listing" ]; then
+          exit 0
+        fi
+        unsafe=$(printf '%s\\n' "$listing" | sed -n 's/^unsafe /  /p')
+        if [ -n "$unsafe" ]; then
+          echo "qits-ci: these Go files sit on paths with bytes outside A-Z a-z 0-9 . _ / @ + -," \\
+            "which this check does not read; rename the directories:" >&2
+          printf '%s\\n' "$unsafe" >&2
+          exit 1
+        fi
+        if ! command -v go >/dev/null 2>&1; then
+          echo "qits-ci: this tree has Go modules and this step has no go command to read them" >&2
+          exit 1
+        fi
+        refused=0
+        refuse() {
+          message=$1
+          shift
+          for part in "$@"; do
+            message="$message $part"
+          done
+          echo "qits-ci: $message" >&2
+          refused=1
+        }
+        # THE ENVIRONMENT AS GO READS IT: the process env, the user's go env file and GOROOT/go.env.
+        if ! values=$(go env GOFLAGS GOINSECURE GONOSUMDB GOPRIVATE GONOPROXY GOPROXY GOSUMDB GOWORK); then
+          refuse "go env could not be read, so the Go environment cannot be checked"
+          values=
+        fi
+        value() {
+          printf '%s\\n' "$values" | sed -n "$1p"
+        }
+        goflags=$(value 1)
+        # GOFLAGS as go splits it: fields. A flag spelled --x is -x; a value is after = or is the next field.
+        goflag() {
+          shown=$1${2:+=$2}
+          case "$1" in
+            -insecure)
+              refuse "GOFLAGS carries $shown, which fetches modules without TLS" ;;
+            -modfile)
+              refuse "GOFLAGS carries $shown, which builds from a go.mod other than the committed one" ;;
+            -mod)
+              if [ "$2" = mod ]; then
+                refuse "GOFLAGS carries -mod=mod, which rewrites go.mod and go.sum during the build;" \\
+                  "no lockfile is rewritten on this platform"
+              fi ;;
+          esac
+        }
+        pending=
+        set -f
+        for field in $goflags; do
+          if [ -n "$pending" ]; then
+            case "$field" in
+              -*) goflag "$pending" '' ;;
+              *)
+                goflag "$pending" "$field"
+                pending=
+                continue ;;
+            esac
+            pending=
+          fi
+          case "$field" in
+            --*) field=-${field#--} ;;
+            -*) ;;
+            *)
+              refuse "GOFLAGS carries '$field', which is no flag"
+              continue ;;
+          esac
+          case "$field" in
+            *=*) goflag "${field%%=*}" "${field#*=}" ;;
+            *) pending=$field ;;
+          esac
+        done
+        set +f
+        if [ -n "$pending" ]; then
+          goflag "$pending" ''
+        fi
+        goinsecure=$(value 2)
+        if [ -n "$goinsecure" ]; then
+          refuse "GOINSECURE is set ($goinsecure); every module is fetched over TLS and checked"
+        fi
+        for name in GONOSUMCHECK GONOVERIFY; do
+          eval "setting=\\${$name:-}"
+          if [ -n "$setting" ]; then
+            refuse "$name is set ($setting); every module is fetched over TLS and checked"
+          fi
+        done
+        lower() {
+          printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+        }
+        lower_internal=$(lower "$internal")
+        # GOSUMDB, an allowlist: Go's own database, by name or with its official key, optionally reached
+        # through an https address under the platform (the mirror's pass-through, qits-3107).
+        gosumdb=$(value 7)
+        sumdb_name=${gosumdb%% *}
+        sumdb_url=$(printf '%s' "${gosumdb#"$sumdb_name"}" | sed 's/^[[:space:]]*//')
+        case "$sumdb_name" in
+          '' | sum.golang.org | sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8) ;;
+          *) refuse "GOSUMDB names '$gosumdb'; only sum.golang.org checks the modules here" ;;
+        esac
+        if [ -n "$sumdb_url" ]; then
+          sumdb_host=
+          case "$(lower "$sumdb_url")" in
+            https://*)
+              sumdb_host=$(lower "$sumdb_url")
+              sumdb_host=${sumdb_host#https://}
+              sumdb_host=${sumdb_host%%/*} ;;
+          esac
+          case "$sumdb_host" in
+            *@* | '') sumdb_host= ;;
+          esac
+          case "${sumdb_host%%:*}" in
+            "$lower_internal" | *".$lower_internal") ;;
+            *) refuse "GOSUMDB reaches sum.golang.org through '$sumdb_url'; only an https address under" \\
+              "$internal may stand in for it" ;;
+          esac
+        fi
+        # GOPROXY, an allowlist: every entry https://, direct or off, whatever its case.
+        old_ifs=$IFS
+        set -f
+        IFS=',|'
+        for proxy in $(value 6); do
+          case "$(lower "$proxy")" in
+            '' | direct | off | https://?*) ;;
+            *) refuse "GOPROXY names $proxy; an entry is an https:// address, direct or off" ;;
+          esac
+        done
+        set +f
+        for line in 3:GONOSUMDB 4:GOPRIVATE 5:GONOPROXY; do
+          IFS=$old_ifs
+          patterns=$(value "${line%%:*}")
+          IFS=,
+          for pattern in $patterns; do
+            case "$pattern" in
+              '' | "$internal" | "$internal/"*) ;;
+              *)
+                refuse "${line#*:} names $pattern; only the platform's own modules ($internal)" \\
+                  "skip the checksum database" ;;
+            esac
+          done
+        done
+        IFS=$old_ifs
+        # THE DIRECTORIES A REPLACE OR USE NAMES, as go itself parses the file: a replacement with no
+        # version is a directory. One row each, `<directive><TAB><path>`, the JSON string decoded; a path
+        # still holding a backslash is one this reader cannot decode, and is refused.
+        root=$(pwd -P)
+        tab=$(printf '\\t')
+        nl='
+        '
+        # GOWORK, as go resolves it from here (it looks upward too): none, off, or a go.work in this
+        # checkout, which the loop below reads like any other.
+        gowork=$(value 8)
+        case "$gowork" in
+          '' | off) ;;
+          *)
+            gowork_dir=$(cd "${gowork%/*}" 2>/dev/null && pwd -P) || gowork_dir=
+            case "$gowork_dir" in
+              "$root" | "$root"/*)
+                gowork_file=.${gowork_dir#"$root"}/${gowork##*/}
+                case "$nl$listing$nl" in
+                  *"${nl}file $gowork_file$nl"*)
+                    case "$gowork_file" in
+                      */go.work) ;;
+                      *) refuse "GOWORK names $gowork, which is no go.work file" ;;
+                    esac ;;
+                  *) refuse "GOWORK names $gowork, which is no go.work file this check reads" ;;
+                esac ;;
+              *) refuse "GOWORK names $gowork, outside this checkout" ;;
+            esac ;;
+        esac
+        modules=0
+        while IFS= read -r entry; do
+          file=${entry#file }
+          # The listing's own check, again where the path is used: nothing outside the safe bytes.
+          case "$file" in
+            '' | *[!A-Za-z0-9._/@+-]*)
+              refuse "a Go file path this check cannot read safely"
+              continue ;;
+          esac
+          modules=$((modules + 1))
+          dir=${file%/*}
+          case "$file" in
+            */go.work) verb=work ;;
+            *) verb=mod ;;
+          esac
+          # GOFLAGS pinned to a harmless value: the environment's own was checked above, and a flag this
+          # go does not know would stop it reading the file.
+          if ! json=$(cd "$dir" && GOFLAGS=-mod=readonly go "$verb" edit -json "${file##*/}" 2>&1 </dev/null); then
+            refuse "$file: go cannot read it: $json"
+            continue
+          fi
+          rows=$(printf '%s\\n' "$json" | awk '
+            function decoded(line) {
+              sub(/^[^:]*: "/, "", line)
+              sub(/",?[[:space:]]*$/, "", line)
+              gsub(/\\\\u003c/, "<", line)
+              gsub(/\\\\u003e/, ">", line)
+              gsub(/\\\\u0026/, "\\\\&", line)
+              gsub(/\\\\"/, "\\"", line)
+              return line
+            }
+            /"New": \\{/ { inside = 1; path = ""; version = ""; next }
+            inside && /"Path": / { path = decoded($0) }
+            inside && /"Version": / { version = decoded($0) }
+            inside && /^[[:space:]]*\\}/ {
+              inside = 0
+              if (version == "") print "replace\\t" path
+              next
+            }
+            /"DiskPath": / { print "use\\t" decoded($0) }')
+          [ -n "$rows" ] || continue
+          while IFS="$tab" read -r kind target; do
+            case "$target" in
+              *\\\\*)
+                refuse "$file: $kind $target is a path this check cannot read"
+                continue ;;
+              /*)
+                refuse "$file: $kind $target is an absolute path, which builds whatever sits there" \\
+                  "on the machine"
+                continue ;;
+            esac
+            resolved=$(cd "$dir" && cd "$target" 2>/dev/null && pwd -P) || resolved=
+            case "$resolved" in
+              "$root" | "$root"/*) ;;
+              '') refuse "$file: $kind $target names no directory in this checkout" ;;
+              *) refuse "$file: $kind $target leaves the checkout ($resolved)" ;;
+            esac
+          done <<QITS_GO_ROWS
+        $rows
+        QITS_GO_ROWS
+        done <<QITS_GO_FILES
+        $listing
+        QITS_GO_FILES
+        if [ "$refused" -ne 0 ]; then
+          echo "qits-ci: a Go build here builds only from this checkout and from GOPROXY, every" \\
+            "module checked against go.sum and the checksum database" >&2
+          exit 1
+        fi
+        echo "qits-ci: Go module origins checked ($modules files)" >&2
         """;
   }
 

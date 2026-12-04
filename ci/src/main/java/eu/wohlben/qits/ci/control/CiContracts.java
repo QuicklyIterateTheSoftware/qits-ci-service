@@ -97,7 +97,15 @@ import java.util.Set;
  * golden-masters  npm    &#64;qits/&lt;short(app)&gt;-golden-masters
  * pacts(provider) maven  eu.wohlben.qits:&lt;consumer repo&gt;-pacts-&lt;provider repo&gt;
  * pacts(provider) npm    &#64;qits/&lt;short(consumer repo)&gt;-pacts-&lt;provider repo&gt;
+ * golden-masters  go     &lt;app&gt;-golden-masters
+ * pacts(provider) go     &lt;consumer repo&gt;-pacts-&lt;provider repo&gt;
  * </pre>
+ *
+ * <p>A {@code go} coordinate is the module path below the platform's module prefix {@code
+ * qits.<QITS_DOMAIN>/} (epic qits-3101): the prefix holds the platform's domain, which this class
+ * never sees and no coordinate may spell, so the CLI adds it. A Go provider requires {@code
+ * qits.<QITS_DOMAIN>/<consumer repo>-pacts-<provider repo>} in its {@code go.mod}, which is how the
+ * {@code go-service} recipe finds the consumers whose deployed pacts it verifies.
  *
  * <p>Golden masters keep the provider's APPLICATION name ({@code application:}); a pact package is
  * named by the two REPOSITORY names, the consumer's being the repository the release runs for.
@@ -157,10 +165,12 @@ public record CiContracts(
 
   /**
    * What a pact's provider key may be: a repository name, which ends in its role (the wrapper's
-   * AGENTS.md lists the roles).
+   * AGENTS.md lists the roles). A Go repository carries the language on the role (owner ruling,
+   * epic qits-3101): {@code qits-githost-goservice}.
    */
   static final String PROVIDER_REPOSITORY =
-      "[a-z][a-z0-9-]*-(service|frontend|app|daemon|oci|cli|javalib|jslib)";
+      "[a-z][a-z0-9-]*-(service|frontend|app|daemon|oci|cli|javalib|jslib"
+          + "|goservice|godaemon|gocli|golib)";
 
   /** The one directory every pact sits in, flat. */
   static final String PACTS_DIRECTORY = "pacts/";
@@ -234,7 +244,8 @@ public record CiContracts(
   /** The package ecosystems this qits-ci produces. A closed list; more arrive with languages. */
   public enum Ecosystem {
     MAVEN("maven", CiArtifact.Type.MAVEN),
-    NPM("npm", CiArtifact.Type.NPM);
+    NPM("npm", CiArtifact.Type.NPM),
+    GO("go", CiArtifact.Type.GO);
 
     private final String declared;
     private final CiArtifact.Type type;
@@ -350,6 +361,7 @@ public record CiContracts(
     return switch (ecosystem) {
       case MAVEN -> GROUP + ":" + owner + suffix;
       case NPM -> NPM_SCOPE + shortName(owner) + suffix;
+      case GO -> owner + suffix;
     };
   }
 
@@ -729,7 +741,7 @@ public record CiContracts(
                 + PACKAGES_KEY
                 + " names '"
                 + element
-                + "' — this qits-ci packages maven and npm");
+                + "' — this qits-ci packages maven, npm and go");
       }
       if (!packages.add(ecosystem)) {
         throw new CiConfigException(

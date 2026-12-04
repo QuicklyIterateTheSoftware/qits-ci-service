@@ -365,6 +365,27 @@ public class CiReleaseSlotParserTest {
   }
 
   @Test
+  public void aGoEntryIsUploadedIfChangedFromItsModuleDirectory() {
+    // epic qits-3101: a Go module is published by the platform like a jar or a package.
+    CiReleaseSlots slots =
+        parser.parse(
+            PATH,
+            """
+            artifacts:
+              - { type: go, name: qits-integrations-golib, sbom: .sbom/sbom.json }
+              - { type: go, name: qits-eventstream-golib/outbox, path: outbox, sbom: outbox/.sbom/sbom.json, publish: always }
+            """);
+    CiReleaseSlots.SlotArtifact root = slots.artifacts().get(0);
+    assertTrue(root.uploaded());
+    assertEquals(CiArtifact.Type.GO, root.artifact().type());
+    assertTrue(root.artifact().publishIfChanged());
+    assertEquals(".", root.path());
+    CiReleaseSlots.SlotArtifact outbox = slots.artifacts().get(1);
+    assertEquals("outbox", outbox.path());
+    assertFalse(outbox.artifact().publishIfChanged());
+  }
+
+  @Test
   public void anSbomPathMustPointInsideTheReleasesOwnCheckout() {
     assertTrue(
         refused("artifacts:\n  - { type: docker, name: qits/x, sbom: /etc/passwd }\n")
@@ -454,7 +475,7 @@ public class CiReleaseSlotParserTest {
               .getMessage();
       assertTrue(message.startsWith(PATH + ": artifact 0 ({ type: " + type), message);
       assertTrue(message.contains("qits-thing"), message);
-      assertTrue(message.contains("only a maven or npm entry"), message);
+      assertTrue(message.contains("only a maven, npm or go entry"), message);
     }
   }
 
@@ -535,7 +556,7 @@ public class CiReleaseSlotParserTest {
     assertTrue(outside.startsWith(PATH + ": artifact 0 ({ type: docs, name: @qits/ui })"), outside);
     assertTrue(
         outside.contains(
-            "only a maven or npm entry, or an @apidocs docs entry naming its OpenAPI file"),
+            "only a maven, npm or go entry, or an @apidocs docs entry naming its OpenAPI file"),
         outside);
     String notOpenApi =
         refused("artifacts:\n  - { type: docs, name: \"@apidocs/x\", path: docs/site.tgz }\n")
@@ -697,7 +718,7 @@ public class CiReleaseSlotParserTest {
             message.contains(
                 "declares publish: "
                     + value
-                    + " — only a maven or npm entry is published by the platform; a docker,"
+                    + " — only a maven, npm or go entry is published by the platform; a docker,"
                     + " daemon or docs entry is published by its own step"),
             message);
       }
