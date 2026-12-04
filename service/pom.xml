@@ -350,62 +350,8 @@
         </dependency>
         <dependency>
             <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-events-frontend-pacts-qits-ci-service</artifactId>
-            <version>${qits.events-frontend-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
             <artifactId>qits-githost-frontend-pacts-qits-ci-service</artifactId>
             <version>${qits.githost-frontend-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-maintenance-frontend-pacts-qits-ci-service</artifactId>
-            <version>${qits.maintenance-frontend-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-artifacts-frontend-pacts-qits-ci-service</artifactId>
-            <version>${qits.artifacts-frontend-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-deployments-frontend-pacts-qits-ci-service</artifactId>
-            <version>${qits.deployments-frontend-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-mirror-frontend-pacts-qits-ci-service</artifactId>
-            <version>${qits.mirror-frontend-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-observability-frontend-pacts-qits-ci-service</artifactId>
-            <version>${qits.observability-frontend-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-orchestrator-frontend-pacts-qits-ci-service</artifactId>
-            <version>${qits.orchestrator-frontend-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-system-frontend-pacts-qits-ci-service</artifactId>
-            <version>${qits.system-frontend-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-ci-frontend-pacts-qits-ci-service</artifactId>
-            <version>${qits.ci-frontend-pacts-qits-ci-service.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
