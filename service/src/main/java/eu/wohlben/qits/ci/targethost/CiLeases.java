@@ -645,7 +645,6 @@ public class CiLeases {
     return runs.recordContinuedLaunch(runId, leaseId, daemonId, tokenSubject);
   }
 
-  /** The address plane a lease's environment is composed from, or empty with no public domain. */
   /** The githost toggles, read now for the lease about to be composed (qits-3142, qits-3168). */
   CiSlotSpecs.GitHosts gitHosts() {
     GithostToggles read = toggles == null ? GithostToggles.OFF : toggles;
@@ -653,6 +652,7 @@ public class CiLeases {
         read.on(GithostToggles.CI_READS), read.on(GithostToggles.WRITES));
   }
 
+  /** The address plane a lease's environment is composed from, or empty with no public domain. */
   Optional<CiSlotAddresses.Plane> plane() {
     return addresses.plane();
   }
