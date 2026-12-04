@@ -967,9 +967,36 @@ steps:
           export QITS_DEPLOYED_PACTS_DIR="$deployed_pacts_dir" ;;
       esac
 
+      status=0
+
+      # SQLC (owner ruling, qits-3131): a Go service on Postgres writes its queries as SQL and
+      # commits the Go sqlc generates from them. For every sqlc config here, `sqlc diff` must find
+      # the committed code current and `sqlc vet` must pass; neither needs a database. A failure
+      # is named and the step goes on, so the tests below still report.
+      sqlc_configs=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+        -o -name testdata \) -prune -o -type f \( -name sqlc.yaml -o -name sqlc.yml \
+        -o -name sqlc.json \) -print | sort)
+      if [ -n "$sqlc_configs" ] && ! command -v sqlc >/dev/null 2>&1; then
+        echo "sqlc: this repository has sqlc configs and this step has no sqlc (the ci-slot image" \
+          "carries it from qits-3131 on)" >&2
+        status=1
+        sqlc_configs=
+      fi
+      for config in $sqlc_configs; do
+        echo "sqlc diff and sqlc vet for $config"
+        if ! (cd "${config%/*}" && sqlc diff -f "${config##*/}"); then
+          echo "sqlc: the code generated from $config is stale — run sqlc generate and commit" \
+            "the result" >&2
+          status=1
+        fi
+        if ! (cd "${config%/*}" && sqlc vet -f "${config##*/}"); then
+          echo "sqlc: sqlc vet refused $config" >&2
+          status=1
+        fi
+      done
+
       # VET AND TEST EVERY MODULE, and keep going after a failure: a red module's neighbours still
       # report, and the step fails at the end. One JUnit file and one coverprofile per module.
-      status=0
       for dir in $modules; do
         if [ "$dir" = . ]; then
           tag=root

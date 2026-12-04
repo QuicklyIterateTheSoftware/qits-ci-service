@@ -4096,6 +4096,18 @@ public class CiReleaseComposerTest {
   }
 
   @Test
+  public void theGoServiceQaStepChecksEverySqlcConfigForStaleCode() throws IOException {
+    // qits-3131: sqlc on pgx; stale generated code fails QA, naming the fix.
+    CiReleaseSlots recipe = packaged("go-service");
+    String script = recipe.releaseRequest().steps().getLast().script();
+    assertTrue(script.contains("-name sqlc.yaml -o -name sqlc.yml"), script);
+    assertTrue(script.contains("-o -name sqlc.json"), script);
+    assertTrue(script.contains("sqlc diff -f \"${config##*/}\""), script);
+    assertTrue(script.contains("sqlc vet -f \"${config##*/}\""), script);
+    assertTrue(script.contains("is stale — run sqlc generate and commit"), script);
+  }
+
+  @Test
   public void aGoLibraryPublishesEachDeclaredModuleIfChanged() throws Exception {
     CiReleaseComposer.Composed composed =
         CiReleaseComposer.compose(
