@@ -56,6 +56,16 @@ class CiSlotAddressesTest {
   }
 
   @Test
+  void goResolvesFromTheRegistryThenTheMirrorAndNothingElse() {
+    CiSlotAddresses.Plane plane = CiSlotAddresses.forDomain("example.org").plane().orElseThrow();
+    assertEquals(
+        "https://registry.qits.example.org/artifacts/go/go,"
+            + "https://mirror.qits.example.org/mirror/go/golang,off",
+        plane.goProxy());
+    assertEquals("qits.example.org", plane.goModulePrefix());
+  }
+
+  @Test
   void noPublicDomainMeansNoAddresses() {
     assertTrue(CiSlotAddresses.forDomain("").plane().isEmpty());
     assertTrue(CiSlotAddresses.forDomain("localhost").plane().isEmpty());

@@ -52,6 +52,9 @@ class CiSlotSpecsTest {
             "QITS_DOMAIN=example.org",
             "QITS_MAVEN_REPOSITORY_URL=https://registry.qits.example.org/artifacts/maven/maven",
             "QITS_MAVEN_CENTRAL_URL=https://mirror.qits.example.org/mirror/maven/central",
+            "GONOSUMDB=qits.example.org",
+            "GOPROXY=https://registry.qits.example.org/artifacts/go/go,"
+                + "https://mirror.qits.example.org/mirror/go/golang,off",
             "QITS_IMAGE_REPOSITORY=qits",
             "QITS_ARTIFACTS_CLI_PACKAGE=qits-platform-access-cli",
             "QITS_ARTIFACTS_CLI_VERSION=" + PlatformAccessCliBinary.VERSION,
@@ -373,5 +376,38 @@ class CiSlotSpecsTest {
       assertEquals(MAIN_HEAD, leaseEnv(run).get("QITS_CI_SHA"), payload);
       assertEquals(MAIN_HEAD, continueEnv(run).get("QITS_CI_SHA"), payload);
     }
+  }
+
+  /**
+   * qits-3142: the githost toggles. Both off, the env is exactly today's (same keys, same values).
+   * CI reads on moves the clone url to the Go githost; writes on moves the push url; while either
+   * is on, the helper is told both githost hosts.
+   */
+  @Test
+  void theGithostTogglesMoveTheCloneAndPushUrlsAndOffChangesNothing() {
+    // Off: the whole env is asserted by the first test of this class; here, no new key appears.
+    Map<String, String> off = SlotFixtures.compose(CiSlotSpecs.GitHosts.TODAY).env();
+    assertFalse(off.containsKey("QITS_CI_PUSH_URL"));
+    assertFalse(off.containsKey("QITS_CI_GIT_EXTRA_HOSTS"));
+
+    String today = "https://githost.qits.example.org/git/qits/qits-ci-service";
+    String go = "https://githost-go.qits.example.org/git/qits/qits-ci-service";
+    String hosts = "githost.qits.example.org,githost-go.qits.example.org";
+
+    Map<String, String> reads =
+        SlotFixtures.compose(new CiSlotSpecs.GitHosts(true, false)).env();
+    assertEquals(go, reads.get("QITS_CI_REPOSITORY_URL"));
+    assertEquals(today, reads.get("QITS_CI_PUSH_URL"));
+    assertEquals(hosts, reads.get("QITS_CI_GIT_EXTRA_HOSTS"));
+
+    Map<String, String> writes =
+        SlotFixtures.compose(new CiSlotSpecs.GitHosts(false, true)).env();
+    assertEquals(today, writes.get("QITS_CI_REPOSITORY_URL"));
+    assertEquals(go, writes.get("QITS_CI_PUSH_URL"));
+    assertEquals(hosts, writes.get("QITS_CI_GIT_EXTRA_HOSTS"));
+
+    Map<String, String> both = SlotFixtures.compose(new CiSlotSpecs.GitHosts(true, true)).env();
+    assertEquals(go, both.get("QITS_CI_REPOSITORY_URL"));
+    assertEquals(go, both.get("QITS_CI_PUSH_URL"));
   }
 }

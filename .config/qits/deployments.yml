@@ -23,7 +23,9 @@ application: qits-ci
 # THE MEMORY CEILING (qits-2986). The swarm service's --limit-memory; the native image sizes
 # its maximum heap at 80% of it, so it bounds heap and RSS together. Sized from the old
 # generation the service held on 2026-12-02; raise it if the service restarts on OOM.
-memory: 640m
+# Raised to 1024m on 2026-12-04: at 640m the heap ran out (OutOfMemoryError in the
+# ci-trigger-worker), runs stayed RUNNING without being dispatched, and run reads timed out.
+memory: 1024m
 
 # The path prefix the edge routes here on EVERY host, browser and machine alike. The client itself
 # is served at `/` on this service's own host (ci.<env>.<domain>), so this covers the machine surface

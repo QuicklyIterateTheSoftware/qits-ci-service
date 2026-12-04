@@ -525,12 +525,12 @@ public class CiReleaseSlotParser {
               + SlotArtifact.SOURCEMAPS_DIR
               + ", which the app recipe exports from the Dockerfile's sourcemaps stage");
     }
-    if (type != CiArtifact.Type.MAVEN && type != CiArtifact.Type.NPM) {
+    if (!type.uploaded()) {
       throw new CiConfigException(
           CiArtifact.entry(configPath, index, type, name)
               + " declares "
               + PATH_KEY
-              + " — only a maven or npm entry, or an @apidocs docs entry naming its OpenAPI file,"
+              + " — only a maven, npm or go entry, or an @apidocs docs entry naming its OpenAPI file,"
               + " has something the platform uploads");
     }
     return requireDownwardPath(raw, configPath, index, PATH_KEY);

@@ -21,10 +21,11 @@
 # THE PAYLOAD, on top of the common automation fields: `changes`, a non-empty array of entries in
 # EXACTLY the shape `../maintenance-bump.yml` reads, and with its semantics - read that file's
 # header. In short:
-#   ecosystem     maven | npm | docker | gitlink
+#   ecosystem     maven | npm | docker | gitlink | go
 #   manifestPath  the file to edit, repository-relative - EXCEPT for gitlink, where it is the
 #                 DIRECTORY the submodule sits at and no file exists
 #   name          npm/docker: the thing to install or the image to re-tag
+#                 go: the module path, only the platform's own (`qits.<QITS_DOMAIN>/...`)
 #                 maven: the commit message only - `location` carries the coordinates
 #                 gitlink: the SIBLING REPOSITORY, which the ls-remote url is derived from
 #   to            the new version, refused unless [0-9A-Za-z._+-]+
@@ -33,10 +34,16 @@
 #   location      maven: `property:<name>` or `dependency:<groupId>:<artifactId>`, or
 #                 `pact-adopt:<groupId>:<consumer>-pacts-<provider>` (qits-1952, below)
 #                 docker: `arg:<name>` anchors on an ARG default; anything else is a FROM line
-#                 npm, gitlink: ignored
+#                 npm, gitlink, go: ignored
 # `commitPaths` is the manifests those changes touch - pom.xml files, package.json AND its lock
 # (package-lock.json, or pnpm-lock.yaml for a pnpm repository, qits-1914), Dockerfiles, gitlink
-# paths - and is all the postlude stages.
+# paths, go.mod files AND their go.sum (qits-3116) - and is all the postlude stages.
+#
+# A GO BUMP IS GO'S OWN (qits-3116): `go get <module>@<version>` and `go mod tidy` in the go.mod's
+# directory, against the lease's GOPROXY, so go.sum is rewritten with the hashes the platform
+# serves. `to` is `v0.<YYYYMMDD>.<time>` as GOPROXY lists it, or a release calver mapped to it
+# (2026.1204.81632 -> v0.20261204.81632). Only modules under `qits.<QITS_DOMAIN>/` are bumped, and
+# a go.sum outside `commitPaths` is refused rather than left behind.
 #
 # A PACT ADOPT ADDS A PIN RATHER THAN MOVING ONE (qits-1952). A consumer's FIRST pact jar,
 # `<consumer>-pacts-<provider>`, has no pin in the provider - this repository - so no `property:`
@@ -368,6 +375,17 @@ script: |
   # The paths the apply touched, as the positional parameters: the "nothing changed" test below
   # reads these and no others.
   set --
+  # The files the postlude will stage, one per line in /tmp/bump-commit-files.txt: `commitPaths`
+  # asked the way the postlude asks, as pathspecs - a directory or a `:(glob)` entry covers its
+  # files, and an untracked file (a go.sum new to the tree) counts too. A pact adopt and a go bump
+  # check against it that nothing they edit is left behind.
+  commit_files() {
+    printf '%s' "$QITS_EVENT_PAYLOAD" | jq -r '.commitPaths[]' > /tmp/bump-commit-paths.txt
+    : > /tmp/bump-commit-files.txt
+    while IFS= read -r entry; do
+      git ls-files --cached --others -- "$entry" >> /tmp/bump-commit-files.txt
+    done < /tmp/bump-commit-paths.txt
+  }
   while IFS="$us" read -r ecosystem name from to manifest location <&3; do
     case "$to" in ''|*[!0-9A-Za-z._+-]*) echo "refusing an implausible version: $to" >&2; exit 1 ;; esac
     # `from` is not checked: it reaches the commit body and nothing else.
@@ -500,13 +518,8 @@ script: |
               fi
             done
             # The postlude stages `commitPaths` and nothing else, so a pom edited outside them
-            # would be an edit left behind while the commit claims the adopt. Asked the way the
-            # postlude asks, as pathspecs - a directory or a `:(glob)` entry covers its files.
-            printf '%s' "$QITS_EVENT_PAYLOAD" | jq -r '.commitPaths[]' > /tmp/bump-commit-paths.txt
-            : > /tmp/bump-commit-files.txt
-            while IFS= read -r entry; do
-              git ls-files -- "$entry" >> /tmp/bump-commit-files.txt
-            done < /tmp/bump-commit-paths.txt
+            # would be an edit left behind while the commit claims the adopt.
+            commit_files
             adopted=
             while read -r edited pom; do
               if ! grep -qxF "$pom" /tmp/bump-commit-files.txt; then
@@ -659,6 +672,116 @@ script: |
             ;;
         esac
         mv /tmp/bump-edited "$manifest"
+        ;;
+      go)
+        # AN INTERNAL GO MODULE, MOVED BY GO ITSELF (qits-3116): `go get <module>@<version>` then
+        # `go mod tidy`, so go.mod and go.sum are written by the tool that reads them, with go.sum's
+        # hashes taken from what GOPROXY serves. The lease sets GOPROXY (the registry, then the
+        # mirror), GONOSUMDB (the platform's own prefix) and GOAUTH (the run's bearer for both
+        # hosts) for every step, this one included (CiSlotSpecs, CiSlotSettings), so nothing here
+        # sets them again.
+        if ! command -v go > /dev/null 2>&1; then
+          echo "go is not on PATH: the ci-slot image has no Go toolchain yet (qits-3103)" >&2
+          exit 1
+        fi
+        : "${GOPROXY:?this step was told no GOPROXY, so no Go module can be fetched}"
+        case "$QITS_DOMAIN" in
+          ''|*[!0-9A-Za-z.-]*) echo "refusing an implausible platform domain: $QITS_DOMAIN" >&2; exit 1 ;;
+        esac
+        # ONLY THE PLATFORM'S OWN MODULES (owner ruling, epic qits-3101): their paths start with
+        # `qits.<QITS_DOMAIN>/`. A third-party module is never bumped. The path is also held to Go's
+        # own module path rules: no empty, `.` or `..` element, none starting or ending with a dot.
+        internal="qits.$QITS_DOMAIN"
+        case "$name" in "$internal"/?*) ;; *) echo "refusing to bump $name: only the platform's own Go modules ($internal/...) are bumped" >&2; exit 1 ;; esac
+        case "$name" in */|*.|*//*|*/.*|*./*|*[!0-9A-Za-z._~/-]*) echo "refusing an implausible Go module path: $name" >&2; exit 1 ;; esac
+        case "$manifest" in
+          go.mod|*/go.mod) ;;
+          *) echo "refusing a Go bump whose manifest is not a go.mod: $manifest" >&2; exit 1 ;;
+        esac
+        # THE VERSION, AS GO SPELLS IT. Maintenance names a module's version as GOPROXY lists it,
+        # `v0.<YYYYMMDD>.<time>`; a release calver `<YYYY>.<MDD>.<time>` (2026.1204.81632) is
+        # turned into that spelling (v0.20261204.81632). Month and day are padded INSIDE the date
+        # number; the time stays unpadded, since semver forbids a leading zero.
+        case "$to" in
+          v0.*)
+            version=$to
+            ;;
+          [0-9][0-9][0-9][0-9].*.*)
+            year=${to%%.*}
+            rest=${to#*.}
+            monthday=${rest%%.*}
+            time=${rest#*.}
+            case "$monthday" in
+              [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]) ;;
+              *) echo "refusing an implausible release version: $to" >&2; exit 1 ;;
+            esac
+            case "$time" in ''|*[!0-9]*) echo "refusing an implausible release version: $to" >&2; exit 1 ;; esac
+            # Leading zeros go before any arithmetic, which would read them as octal.
+            monthday=$(printf '%s' "$monthday" | sed 's/^0*//')
+            time=$(printf '%s' "$time" | sed 's/^0*//')
+            version=$(printf 'v0.%s%02d%02d.%s' "$year" "$((${monthday:-0} / 100))" \
+              "$((${monthday:-0} % 100))" "${time:-0}")
+            ;;
+          *)
+            echo "refusing a Go version that is neither v0.<YYYYMMDD>.<time> nor a release calver: $to" >&2
+            exit 1
+            ;;
+        esac
+        # Whichever way it came, the result is checked as the one shape a platform release has.
+        rest=${version#v0.}
+        date=${rest%%.*}
+        time=${rest#*.}
+        month=${date#????}
+        month=${month%??}
+        day=${date#??????}
+        case "$date" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) date= ;; esac
+        case "$month" in 0[1-9]|1[0-2]) ;; *) date= ;; esac
+        case "$day" in 0[1-9]|[12][0-9]|3[01]) ;; *) date= ;; esac
+        case "$time" in 0|[1-9]|[1-9]*[0-9]) case "$time" in *[!0-9]*) date= ;; esac ;; *) date= ;; esac
+        if [ -z "$date" ]; then
+          echo "refusing an implausible Go version for $name: $version (from $to)" >&2
+          exit 1
+        fi
+        dir=$(dirname "$manifest")
+        sum="$dir/go.sum"
+        [ "$dir" != . ] || sum=go.sum
+        if [ -f "$dir/vendor/modules.txt" ]; then
+          echo "refusing to bump $name: $dir vendors its modules, and a bump does not rewrite vendor/" >&2
+          exit 1
+        fi
+        # The module must already be required: a bump moves a pin, it never adds one. Read by go.
+        if ! required=$(cd "$dir" && GOWORK=off GOTOOLCHAIN=local go mod edit -json | jq -r --arg m "$name" \
+            '[.Require[]? | select(.Path == $m)] | length'); then
+          echo "could not read $manifest" >&2
+          exit 1
+        fi
+        if [ "$required" != 1 ]; then
+          echo "$manifest requires no module $name" >&2
+          exit 1
+        fi
+        # GOWORK=off: this module's go.mod alone decides, never a go.work beside it. GOTOOLCHAIN=local:
+        # a go.mod asking for a newer Go fails rather than downloading one.
+        ( cd "$dir" \
+          && GOWORK=off GOTOOLCHAIN=local go get "$name@$version" \
+          && GOWORK=off GOTOOLCHAIN=local go mod tidy )
+        written=$(cd "$dir" && GOWORK=off GOTOOLCHAIN=local go mod edit -json | jq -r --arg m "$name" \
+          '[.Require[]? | select(.Path == $m) | .Version] | join(" ")')
+        if [ "$written" != "$version" ]; then
+          echo "$manifest requires $name at '$written' after the bump, expected $version" >&2
+          exit 1
+        fi
+        # go.sum is committed with go.mod or the bump is broken: a build reads both. The postlude
+        # stages `commitPaths` and nothing else, so a go.sum outside them is refused here.
+        if [ -f "$sum" ]; then
+          commit_files
+          if ! grep -qxF "$sum" /tmp/bump-commit-files.txt; then
+            echo "refusing to bump $name: $sum changes with $manifest but is not among the payload's commitPaths" >&2
+            exit 1
+          fi
+          set -- "$@" "$sum"
+        fi
+        line="- go $name $from -> $version ($manifest)"
+        said="bumped $name to $version in $manifest"
         ;;
       gitlink)
         # The submodule move is an INDEX write rather than a file edit: a gitlink is a 160000

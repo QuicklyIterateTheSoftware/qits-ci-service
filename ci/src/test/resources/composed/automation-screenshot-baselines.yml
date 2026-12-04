@@ -199,7 +199,7 @@ steps:
       fi
       git -c user.name="qits maintenance" -c user.email="maintenance@qits.local" \
           commit -q -m "$subject"
-      if ! git_net push "$QITS_CI_REPOSITORY_URL" "HEAD:refs/heads/$branch"; then
+      if ! git_net push "${QITS_CI_PUSH_URL:-$QITS_CI_REPOSITORY_URL}" "HEAD:refs/heads/$branch"; then
         push_transient=no
         push_last=
         push_out="$git_net_out"
@@ -208,7 +208,7 @@ steps:
           push_last=$(git_net_last)
         fi
         remote=
-        if git_net fetch -q "$QITS_CI_REPOSITORY_URL" "refs/heads/$branch"; then
+        if git_net fetch -q "${QITS_CI_PUSH_URL:-$QITS_CI_REPOSITORY_URL}" "refs/heads/$branch"; then
           remote=$(git rev-parse --verify -q 'FETCH_HEAD^{commit}' || true)
         fi
         if [ -n "$remote" ] \

@@ -1543,8 +1543,8 @@ public class CiReleaseComposerTest {
     // tiles of a run on any packaged recipe can be told apart.
     for (String name :
         List.of(
-            "app", "cli", "daemon", "java-service", "maven-library", "npm-library", "oci",
-            "spa-frontend")) {
+            "app", "cli", "daemon", "go-library", "go-service", "java-service", "maven-library",
+            "npm-library", "oci", "spa-frontend")) {
       CiReleaseSlots recipe = packaged(name);
       for (CiPipeline pipeline :
           java.util.stream.Stream.of(recipe.releaseRequest(), recipe.release())
@@ -1715,6 +1715,18 @@ public class CiReleaseComposerTest {
             archetype: npm-library
             artifacts:
               - { type: npm, name: "@qits/ui-components", path: dist/qits-spa-ui-components, sbom: sbom.json }
+            """,
+            "go-service",
+            """
+            archetype: go-service
+            artifacts:
+              - { type: docker, name: qits/qits-githost, sbom: .sbom/sbom.json }
+            """,
+            "go-library",
+            """
+            archetype: go-library
+            artifacts:
+              - { type: go, name: qits-integrations-golib, sbom: .sbom/sbom.json }
             """);
     return declarations.entrySet().stream()
         .sorted(Map.Entry.comparingByKey())
@@ -3292,7 +3304,8 @@ public class CiReleaseComposerTest {
 
   @Test
   public void noOtherArchetypeAndNoBespokeRepositoryChecksCoverage() throws IOException {
-    for (String name : List.of("app", "cli", "maven-library", "npm-library", "spa-frontend")) {
+    for (String name :
+        List.of("app", "cli", "go-library", "maven-library", "npm-library", "spa-frontend")) {
       String qa =
           CiReleaseComposer.compose(
                   REPO, slots("archetype: " + name + "\n"), packaged(name), null, true)
@@ -3654,6 +3667,519 @@ public class CiReleaseComposerTest {
   }
 
   // --- goldens -------------------------------------------------------------------------------------
+
+  // --- Go (epic qits-3101) -----------------------------------------------------------------------
+
+  @Test
+  public void everyComposedStepChecksItsGoModuleOriginsBeforeItsDeclaredScript() {
+    // After the migration check, before the declared script, once, in every step of both phases.
+    int steps = 0;
+    for (String document : everyShapeOfDocument()) {
+      for (CiPipeline.CiStepDecl step :
+          new CiEventTriggerParser()
+              .parse(CiReleaseSlotParser.CONFIG_PATH, document)
+              .pipeline()
+              .steps()) {
+        String script = step.script();
+        steps++;
+        int migration = script.indexOf("\nsh " + CiReleaseComposer.MIGRATION_CHECK + "\n");
+        int written = script.indexOf("cat > " + CiReleaseComposer.GO_MODULE_CHECK + " <<'");
+        int run = script.indexOf("\nsh " + CiReleaseComposer.GO_MODULE_CHECK + "\n");
+        int declared = script.indexOf("# --- the declared step");
+        assertTrue(migration >= 0 && migration < written, "after the migration check:\n" + script);
+        assertTrue(written < run, "the check is written, then run:\n" + script);
+        assertTrue(run < declared, "the check runs before the declared script:\n" + script);
+        assertEquals(1, occurrences(script, "\nsh " + CiReleaseComposer.GO_MODULE_CHECK + "\n"));
+        assertTrue(script.contains(CiReleaseComposer.goModuleOriginCheck()), script);
+      }
+    }
+    assertEquals(6, steps, "every step of every document was looked at");
+  }
+
+  /** Runs the prelude's Go module check under {@code sh} in {@code tree}, with only {@code env}. */
+  private static Map.Entry<Integer, String> runGoCheck(Path tree, Map<String, String> env)
+      throws Exception {
+    Path check = tree.resolveSibling(tree.getFileName() + "-go.sh");
+    Files.writeString(check, CiReleaseComposer.goModuleOriginCheck(), StandardCharsets.UTF_8);
+    ProcessBuilder builder =
+        new ProcessBuilder("sh", check.toString()).directory(tree.toFile()).redirectErrorStream(true);
+    builder.environment().clear();
+    builder.environment().put("PATH", System.getenv("PATH"));
+    builder.environment().put("QITS_DOMAIN", "example.org");
+    // go reads its user config under HOME; a fresh one, so only what a test sets is there.
+    builder.environment().put("HOME", tree.getParent().toString());
+    builder.environment().putAll(env);
+    Process process = builder.start();
+    String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    process.waitFor();
+    return Map.entry(process.exitValue(), output);
+  }
+
+  /**
+   * The check reads every Go file through the go command, which the ci-slot image carries. A host
+   * without Go skips the tests that need it rather than failing them on a missing tool.
+   */
+  private static void assumeGo() {
+    boolean present;
+    try {
+      present = new ProcessBuilder("go", "version").start().waitFor() == 0;
+    } catch (Exception e) {
+      present = false;
+    }
+    assumeTrue(present, "no go command on this host");
+  }
+
+  private static void write(Path tree, String file, String content) throws IOException {
+    Path path = tree.resolve(file);
+    Files.createDirectories(path.getParent());
+    Files.writeString(path, content, StandardCharsets.UTF_8);
+  }
+
+  @Test
+  public void theGoCheckSaysNothingInATreeWithNoGoModule(@org.junit.jupiter.api.io.TempDir Path work)
+      throws Exception {
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "pom.xml", "<project/>\n");
+    // A dependency's own module is not this tree's.
+    write(tree, "vendor/example.com/x/go.mod", "module example.com/x\nreplace a => /etc\n");
+
+    Map.Entry<Integer, String> result = runGoCheck(tree, Map.of("GOSUMDB", "off"));
+
+    assertEquals(0, result.getKey(), result.getValue());
+    assertEquals("", result.getValue());
+  }
+
+  @Test
+  public void theGoCheckPassesReplacesInsideTheCheckoutAndTheInternalChecksumException(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(
+        tree,
+        "go.mod",
+        """
+        module qits.example.org/qits-thing-goservice
+
+        go 1.25
+
+        require qits.example.org/qits-integrations-golib v0.20261204.81632
+
+        replace qits.example.org/qits-thing-goservice/tools => ./tools // a local module
+        replace (
+        	github.com/a/b v1.0.0 => github.com/c/b v1.0.1
+        	github.com/d/e => "./tools"
+        )
+        """);
+    write(tree, "tools/go.mod", "module qits.example.org/qits-thing-goservice/tools\n");
+    write(tree, "go.work", "go 1.25\n\nuse (\n\t.\n\t./tools\n)\n");
+
+    Map.Entry<Integer, String> result =
+        runGoCheck(
+            tree,
+            Map.of(
+                "GONOSUMDB", "qits.example.org",
+                "GOPRIVATE", "qits.example.org/*",
+                "GOFLAGS", "-mod=readonly"));
+
+    assertEquals(0, result.getKey(), result.getValue());
+    assertEquals("qits-ci: Go module origins checked (3 files)\n", result.getValue());
+  }
+
+  @Test
+  public void theGoCheckRefusesADirectoryOutsideTheCheckoutNamingEach(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    Files.createDirectories(work.resolve("outside"));
+    write(
+        tree,
+        "svc/go.mod",
+        """
+        module qits.example.org/svc
+
+        replace github.com/a/b => ../../outside
+        replace (
+        	github.com/c/d => /usr/lib/go
+        	github.com/e/f v1.2.3 => ./missing
+        )
+        """);
+    write(tree, "go.work", "use ../outside\n");
+    Files.createSymbolicLink(tree.resolve("svc/escape"), work.resolve("outside"));
+    write(tree, "svc/go.work", "use ./escape\n");
+
+    Map.Entry<Integer, String> result = runGoCheck(tree, Map.of());
+
+    String output = result.getValue();
+    assertEquals(1, result.getKey(), output);
+    String outside = work.resolve("outside").toRealPath().toString();
+    assertTrue(
+        output.contains(
+            "qits-ci: ./svc/go.mod: replace ../../outside leaves the checkout (" + outside + ")\n"),
+        output);
+    assertTrue(
+        output.contains(
+            "qits-ci: ./svc/go.mod: replace /usr/lib/go is an absolute path, which builds whatever"
+                + " sits there on the machine\n"),
+        output);
+    assertTrue(
+        output.contains(
+            "qits-ci: ./svc/go.mod: replace ./missing names no directory in this checkout\n"),
+        output);
+    assertTrue(
+        output.contains("qits-ci: ./go.work: use ../outside leaves the checkout (" + outside + ")\n"),
+        output);
+    assertTrue(
+        output.contains("qits-ci: ./svc/go.work: use ./escape leaves the checkout (" + outside + ")\n"),
+        output);
+  }
+
+  @Test
+  public void theGoCheckRefusesAnEnvironmentThatSkipsTheChecksOrTls(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+
+    Map.Entry<Integer, String> result =
+        runGoCheck(
+            tree,
+            Map.of(
+                "GOFLAGS", "-tags=x -insecure -mod=mod",
+                "GOINSECURE", "*",
+                "GONOSUMCHECK", "1",
+                "GOSUMDB", "off",
+                "GONOSUMDB", "qits.example.org,github.com/evil",
+                "GONOPROXY", "qits.example.org.evil.com"));
+
+    String output = result.getValue();
+    assertEquals(1, result.getKey(), output);
+    for (String line :
+        List.of(
+            "qits-ci: GOFLAGS carries -insecure, which fetches modules without TLS\n",
+            "qits-ci: GOFLAGS carries -mod=mod, which rewrites go.mod and go.sum during the build;"
+                + " no lockfile is rewritten on this platform\n",
+            "qits-ci: GOINSECURE is set (*); every module is fetched over TLS and checked\n",
+            "qits-ci: GONOSUMCHECK is set (1); every module is fetched over TLS and checked\n",
+            "qits-ci: GOSUMDB names 'off'; only sum.golang.org checks the modules here\n",
+            "qits-ci: GONOSUMDB names github.com/evil; only the platform's own modules"
+                + " (qits.example.org) skip the checksum database\n",
+            "qits-ci: GONOPROXY names qits.example.org.evil.com; only the platform's own modules"
+                + " (qits.example.org) skip the checksum database\n")) {
+      assertTrue(output.contains(line), line + "\n---\n" + output);
+    }
+    assertFalse(output.contains("GONOSUMDB names qits.example.org;"), output);
+  }
+
+  @Test
+  public void theGoCheckReadsAQuotedPathAsGoDoesAndCommentMarksInsideItAreNoComment(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    // Security review: a line parser that cut at `//` read `"../../outside//x"` as `"../..` and
+    // lost the escape. go reads the whole quoted string, and so does the check now.
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    Files.createDirectories(work.resolve("outside/x"));
+    write(
+        tree,
+        "go.mod",
+        """
+        module qits.example.org/x
+
+        replace github.com/a/b => "../outside//x" // looks like a comment
+        replace github.com/c/d => "./in//side"
+        """);
+    Files.createDirectories(tree.resolve("in/side"));
+    write(tree, "go.work", "use \"../outside//x\"\n");
+
+    Map.Entry<Integer, String> result = runGoCheck(tree, Map.of());
+
+    String output = result.getValue();
+    assertEquals(1, result.getKey(), output);
+    String outside = work.resolve("outside/x").toRealPath().toString();
+    assertTrue(
+        output.contains(
+            "qits-ci: ./go.mod: replace ../outside//x leaves the checkout (" + outside + ")\n"),
+        output);
+    assertTrue(
+        output.contains(
+            "qits-ci: ./go.work: use ../outside//x leaves the checkout (" + outside + ")\n"),
+        output);
+    assertFalse(output.contains("./in//side"), output);
+  }
+
+  @Test
+  public void theGoCheckReadsGoflagsInEverySpellingGoAccepts(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    // Security review: --insecure, -modfile=x and `-mod mod` are the same flags to go.
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    for (Map.Entry<String, String> spelling :
+        Map.of(
+                "--insecure", "qits-ci: GOFLAGS carries -insecure, which fetches modules without TLS\n",
+                "-insecure=true",
+                    "qits-ci: GOFLAGS carries -insecure=true, which fetches modules without TLS\n",
+                "-modfile=x",
+                    "qits-ci: GOFLAGS carries -modfile=x, which builds from a go.mod other than the"
+                        + " committed one\n",
+                "--modfile=other.mod",
+                    "qits-ci: GOFLAGS carries -modfile=other.mod, which builds from a go.mod other"
+                        + " than the committed one\n",
+                "-mod mod",
+                    "qits-ci: GOFLAGS carries -mod=mod, which rewrites go.mod and go.sum during the"
+                        + " build; no lockfile is rewritten on this platform\n",
+                "-tags=a --mod=mod",
+                    "qits-ci: GOFLAGS carries -mod=mod, which rewrites go.mod and go.sum during the"
+                        + " build; no lockfile is rewritten on this platform\n")
+            .entrySet()) {
+      Map.Entry<Integer, String> result = runGoCheck(tree, Map.of("GOFLAGS", spelling.getKey()));
+      assertEquals(1, result.getKey(), spelling.getKey() + "\n" + result.getValue());
+      assertTrue(
+          result.getValue().contains(spelling.getValue()),
+          spelling.getKey() + "\n" + result.getValue());
+    }
+    for (String harmless : List.of("-mod=readonly", "-mod vendor", "--tags=x -trimpath")) {
+      Map.Entry<Integer, String> result = runGoCheck(tree, Map.of("GOFLAGS", harmless));
+      assertEquals(0, result.getKey(), harmless + "\n" + result.getValue());
+    }
+  }
+
+  @Test
+  public void theGoCheckReadsTheEnvironmentFromGosOwnEnvFileToo(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    // `go env -w` writes a file the process environment never shows; go env reads it.
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    Path goenv = work.resolve("goenv");
+    Files.writeString(goenv, "GOFLAGS=-insecure\nGOSUMDB=off\nGOPROXY=http://proxy.example\n");
+
+    Map.Entry<Integer, String> result = runGoCheck(tree, Map.of("GOENV", goenv.toString()));
+
+    String output = result.getValue();
+    assertEquals(1, result.getKey(), output);
+    assertTrue(
+        output.contains("qits-ci: GOFLAGS carries -insecure, which fetches modules without TLS\n"),
+        output);
+    assertTrue(
+        output.contains("qits-ci: GOSUMDB names 'off'; only sum.golang.org checks the modules here\n"),
+        output);
+    assertTrue(
+        output.contains(
+            "qits-ci: GOPROXY names http://proxy.example; an entry is an https:// address, direct"
+                + " or off\n"),
+        output);
+  }
+
+  /** Whether the Go check passes {@code tree} with {@code env}; asserts the refusal line when not. */
+  private static void goCheck(Path tree, Map<String, String> env, String refusal) throws Exception {
+    Map.Entry<Integer, String> result = runGoCheck(tree, env);
+    if (refusal == null) {
+      assertEquals(0, result.getKey(), env + "\n" + result.getValue());
+    } else {
+      assertEquals(1, result.getKey(), env + "\n" + result.getValue());
+      assertTrue(result.getValue().contains(refusal), env + "\n" + result.getValue());
+    }
+  }
+
+  @Test
+  public void theGoCheckAllowsOnlyHttpsDirectAndOffInGoproxyInAnyCase(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    for (String bad : List.of("HTTP://proxy.example", "file:///tmp/mods", "proxy.example")) {
+      goCheck(
+          tree,
+          Map.of("GOPROXY", "https://proxy.golang.org," + bad),
+          "qits-ci: GOPROXY names " + bad + "; an entry is an https:// address, direct or off\n");
+    }
+    goCheck(tree, Map.of("GOPROXY", "HTTPS://mirror.qits.example.org/go,DIRECT|off"), null);
+  }
+
+  @Test
+  public void theGoCheckAllowsOnlyGosOwnChecksumDatabaseOptionallyThroughThePlatform(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    String key = "sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8";
+    for (String good :
+        List.of(
+            "sum.golang.org",
+            "sum.golang.org https://mirror.qits.example.org/sumdb/sum.golang.org",
+            key + " https://QITS.example.org")) {
+      goCheck(tree, Map.of("GOSUMDB", good), null);
+    }
+    for (String badName : List.of("off", "sum.evil.example+abc", "sum.golang.org+deadbeef+AAAA")) {
+      goCheck(
+          tree,
+          Map.of("GOSUMDB", badName),
+          "qits-ci: GOSUMDB names '" + badName + "'; only sum.golang.org checks the modules here\n");
+    }
+    for (String badUrl :
+        List.of(
+            "http://mirror.qits.example.org",
+            "https://evil.example/qits.example.org",
+            "https://evilqits.example.org",
+            "https://user@mirror.qits.example.org")) {
+      goCheck(
+          tree,
+          Map.of("GOSUMDB", "sum.golang.org " + badUrl),
+          "qits-ci: GOSUMDB reaches sum.golang.org through '" + badUrl + "'; only an https address"
+              + " under qits.example.org may stand in for it\n");
+    }
+  }
+
+  @Test
+  public void theGoCheckAllowsGoworkOnlyOffOrAGoWorkItReadsInTheCheckout(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    write(tree, "svc/go.work", "go 1.25\n\nuse ..\n");
+    write(work, "elsewhere/go.work", "go 1.25\n");
+    goCheck(tree, Map.of("GOWORK", "off"), null);
+    goCheck(tree, Map.of("GOWORK", tree.resolve("svc/go.work").toString()), null);
+    String elsewhere = work.resolve("elsewhere/go.work").toString();
+    goCheck(
+        tree,
+        Map.of("GOWORK", elsewhere),
+        "qits-ci: GOWORK names " + elsewhere + ", outside this checkout\n");
+    String mod = tree.resolve("go.mod").toString();
+    goCheck(tree, Map.of("GOWORK", mod), "qits-ci: GOWORK names " + mod + ", which is no go.work file\n");
+    // A go.work this check does not read: under vendor/, which it prunes.
+    write(tree, "vendor/go.work", "go 1.25\n");
+    String vendored = tree.resolve("vendor/go.work").toString();
+    goCheck(
+        tree,
+        Map.of("GOWORK", vendored),
+        "qits-ci: GOWORK names " + vendored + ", which is no go.work file this check reads\n");
+  }
+
+  @Test
+  public void theGoCheckRefusesGoFilesOnPathsThatWouldSplitOrExpandInTheShell(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    // Security review: a name with `*`, a space, a newline or a non-UTF-8 byte could split or
+    // expand in the shell and hide the real go.mod. Each is refused, shown with ? per other byte.
+    // The directory is made by printf, so the name's bytes are exactly these whatever Java's
+    // file name encoding is.
+    Map<String, String> shown =
+        Map.of(
+            "*", "./?/go.mod",
+            "a b", "./a?b/go.mod",
+            "x\\ny", "./x?y/go.mod",
+            "d\\377", "./d?/go.mod");
+    int at = 0;
+    for (Map.Entry<String, String> name : shown.entrySet()) {
+      Path tree = Files.createDirectories(work.resolve("tree" + at++));
+      write(tree, "go.mod", "module qits.example.org/x\n");
+      Process mkdir =
+          new ProcessBuilder(
+                  "sh",
+                  "-c",
+                  "d=$(printf '" + name.getKey() + "_'); d=${d%_}; mkdir \"$d\" &&"
+                      + " printf 'module qits.example.org/x/y\\nreplace a => /etc\\n' > \"$d/go.mod\"")
+              .directory(tree.toFile())
+              .redirectErrorStream(true)
+              .start();
+      assertEquals(0, mkdir.waitFor(), new String(mkdir.getInputStream().readAllBytes()));
+
+      Map.Entry<Integer, String> result = runGoCheck(tree, Map.of("LANG", "en_US.UTF-8"));
+
+      String output = result.getValue();
+      assertEquals(1, result.getKey(), name.getKey() + "\n" + output);
+      assertTrue(
+          output.startsWith(
+              "qits-ci: these Go files sit on paths with bytes outside A-Z a-z 0-9 . _ / @ + -,"
+                  + " which this check does not read; rename the directories:\n"),
+          output);
+      assertTrue(output.contains("  " + name.getValue() + "\n"), name.getKey() + "\n" + output);
+      assertFalse(output.contains("origins checked"), output);
+    }
+  }
+
+  @Test
+  public void theMigrationCheckReadsAGoRepositorysMigrationsDirectory(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    // The golib migrator applies Flyway-named files (qits-3125); a Go tree keeps them in migrations/.
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    touch(tree, "internal/db/migrations/V1__a.sql", "internal/db/migrations/V01__b.sql");
+
+    Map.Entry<Integer, String> result = runMigrationCheck(tree, Map.of());
+
+    assertEquals(1, result.getKey(), result.getValue());
+    assertTrue(
+        result.getValue().contains(
+            "qits-ci: internal/db/migrations has more than one migration with version 1:"),
+        result.getValue());
+  }
+
+  @Test
+  public void theGoServiceQaStepChecksGoldenMasterCoverage() throws IOException {
+    String qa =
+        CiReleaseComposer.compose(
+                REPO,
+                slots(
+                    """
+                    archetype: go-service
+                    artifacts:
+                      - { type: docker, name: qits/qits-x, sbom: .sbom/sbom.json }
+                    """),
+                packaged("go-service"),
+                null,
+                true)
+            .releaseRequestDocument();
+    assertTrue(
+        qa.contains(
+            "qits contracts coverage --out \"$QITS_CI_UNCOVERED_OPERATIONS\" --no-golden-masters"),
+        qa);
+    assertTrue(qa.contains("golden-master coverage failed"), "the gate is on:\n" + qa);
+    assertTrue(qa.contains("QITS_CI_UNCOVERED_OPERATIONS"), qa);
+  }
+
+  @Test
+  public void theGoServiceQaStepChecksEverySqlcConfigForStaleCode() throws IOException {
+    // qits-3131: sqlc on pgx; stale generated code fails QA, naming the fix.
+    CiReleaseSlots recipe = packaged("go-service");
+    String script = recipe.releaseRequest().steps().getLast().script();
+    assertTrue(script.contains("-name sqlc.yaml -o -name sqlc.yml"), script);
+    assertTrue(script.contains("-o -name sqlc.json"), script);
+    assertTrue(script.contains("sqlc diff -f \"${config##*/}\""), script);
+    assertTrue(script.contains("sqlc vet -f \"${config##*/}\""), script);
+    assertTrue(script.contains("is stale — run sqlc generate and commit"), script);
+  }
+
+  @Test
+  public void aGoLibraryPublishesEachDeclaredModuleIfChanged() throws Exception {
+    CiReleaseComposer.Composed composed =
+        CiReleaseComposer.compose(
+            CiRepoRef.of("55555555-6666-7777-8888-999999999999", "qits", "qits-eventstream-golib"),
+            slots(
+                """
+                archetype: go-library
+                artifacts:
+                  - { type: go, name: qits-eventstream-golib, sbom: .sbom/sbom.json }
+                  - { type: go, name: qits-eventstream-golib/outbox, path: outbox, sbom: outbox/.sbom/sbom.json }
+                """),
+            packaged("go-library"));
+
+    golden("go-library-release.yml", composed.releaseDocument());
+
+    String document = composed.releaseDocument();
+    assertTrue(
+        document.contains(
+            "qits_published_0=$(qits artifacts publish go --name 'qits-eventstream-golib' --path '.'"
+                + " --sbom '.sbom/sbom.json' --if-changed --version \"$QITS_VERSION\")\n"),
+        document);
+    assertTrue(
+        document.contains(
+            "qits artifacts publish go --name 'qits-eventstream-golib/outbox' --path 'outbox'"
+                + " --sbom 'outbox/.sbom/sbom.json' --if-changed"),
+        document);
+    assertTrue(
+        document.contains("qits artifacts publish exists sbom 'go/qits-eventstream-golib'"),
+        document);
+  }
 
   private static int occurrences(String text, String needle) {
     int count = 0;

@@ -32,6 +32,12 @@ public class CiSlotAddresses {
   static final String ARTIFACTS_HOST = "registry";
   static final String MIRROR_HOST = "mirror";
   static final String GITHOST_HOST = "githost";
+
+  /**
+   * The Go githost's public name while it runs beside today's githost (qits-3142, epic qits-3133).
+   * Remove with the githost toggles after the cutover (qits-3168).
+   */
+  static final String GITHOST_GO_HOST = "githost-go";
   static final String WORKSPACES_HOST = "workspaces";
 
   /** Where the daemons store serves a pinned binary, under the registry's public name. */
@@ -39,6 +45,12 @@ public class CiSlotAddresses {
 
   static final String MAVEN_REPOSITORY_PATH = "/artifacts/maven/maven";
   static final String MAVEN_CENTRAL_PATH = "/mirror/maven/central";
+
+  /** qits-artifacts' hosted Go modules (qits-3108), under the registry's public name. */
+  static final String GO_HOSTED_PATH = "/artifacts/go/go";
+
+  /** qits-mirror's cache of proxy.golang.org (qits-3107), under the mirror's public name. */
+  static final String GO_CACHE_PATH = "/mirror/go/golang";
 
   @ConfigProperty(name = "qits.ci.domain")
   Optional<String> domain;
@@ -83,7 +95,7 @@ public class CiSlotAddresses {
       return ARTIFACTS_HOST + "." + PLATFORM_PROJECT + "." + domain;
     }
 
-    /** The mirror's public host, which serves the npmjs and Maven Central caches. */
+    /** The mirror's public host, which serves the npmjs, Maven Central and Go module caches. */
     public String mirrorHost() {
       return MIRROR_HOST + "." + PLATFORM_PROJECT + "." + domain;
     }
@@ -106,6 +118,21 @@ public class CiSlotAddresses {
       return origin(GITHOST_HOST);
     }
 
+    /** The Go githost's base url (qits-3142; remove with qits-3168). */
+    public String goGitBaseUrl() {
+      return origin(GITHOST_GO_HOST);
+    }
+
+    /** Today's githost's public host, as a git credential request names it. */
+    public String gitHost() {
+      return GITHOST_HOST + "." + PLATFORM_PROJECT + "." + domain;
+    }
+
+    /** The Go githost's public host (qits-3142; remove with qits-3168). */
+    public String goGitHost() {
+      return GITHOST_GO_HOST + "." + PLATFORM_PROJECT + "." + domain;
+    }
+
     public String workspacesUrl() {
       return origin(WORKSPACES_HOST);
     }
@@ -116,6 +143,26 @@ public class CiSlotAddresses {
 
     public String mavenCentralUrl() {
       return origin(MIRROR_HOST) + MAVEN_CENTRAL_PATH;
+    }
+
+    /**
+     * The platform's Go module prefix host, {@code qits.<d>} (owner ruling, epic qits-3101): every
+     * internal module path starts {@code qits.<d>/}. Derived from the domain, never configured.
+     */
+    public String goModulePrefix() {
+      return PLATFORM_PROJECT + "." + domain;
+    }
+
+    /**
+     * The {@code GOPROXY} a step builds Go with. <b>The one place it is set</b>: the platform's own
+     * modules from qits-artifacts first, then qits-mirror's cache of proxy.golang.org (qits-3107),
+     * then {@code off}. Each entry answers 404 for a module it does not hold, so the go command
+     * falls through; the mirror never asks upstream for a module under {@link #goModulePrefix()}.
+     * Both hosts are gated: BOOTSTRAP gives go their credential through {@code GOAUTH}.
+     */
+    public String goProxy() {
+      return origin(ARTIFACTS_HOST) + GO_HOSTED_PATH + "," + origin(MIRROR_HOST) + GO_CACHE_PATH
+          + ",off";
     }
 
     /**

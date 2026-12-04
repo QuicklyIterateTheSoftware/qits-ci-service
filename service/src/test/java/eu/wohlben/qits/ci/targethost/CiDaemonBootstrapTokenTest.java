@@ -90,6 +90,8 @@ public class CiDaemonBootstrapTokenTest {
                       + work.resolve("inherited-token")
                       + " || true\nprintenv MAVEN_ARGS > "
                       + work.resolve("inherited-maven-args")
+                      + " || true\nprintenv GOAUTH > "
+                      + work.resolve("inherited-goauth")
                       + " || true\nprintenv npm_config_cache > "
                       + work.resolve("inherited-npm-cache")
                       + " || true\nprintenv npm_config_store_dir > "
@@ -178,7 +180,26 @@ public class CiDaemonBootstrapTokenTest {
             + "\n",
         Files.readString(work.resolve("home").resolve(".npmrc")));
 
-    // 5. docker: a login per public registry host, token:<value>, written from the composed doc.
+    // 5. Go: GOAUTH names a 0700 command that answers both GOPROXY hosts with the bearer. Run as
+    // go runs it: GOAUTH split into words, the first exec'd as a program with no shell between.
+    // "command <path>" passed only where a `command` binary exists (Fedora), never on the Debian
+    // ci-slot, where go sent no header and every module fetch was 401.
+    String goAuthValue = Files.readString(work.resolve("inherited-goauth")).strip();
+    assertEquals(path(CiSlotSettings.GO_AUTH_COMMAND).toString(), goAuthValue);
+    List<String> goAuthWords = List.of(goAuthValue.split("\\s+"));
+    assertTrue(Path.of(goAuthWords.get(0)).isAbsolute(), goAuthValue);
+    assertEquals("rwx------", posixMode(path(CiSlotSettings.GO_AUTH_COMMAND)));
+    Process goAuth = stripped(new ProcessBuilder(goAuthWords), composed).start();
+    goAuth.getOutputStream().close();
+    String headers = new String(goAuth.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertTrue(goAuth.waitFor(30, TimeUnit.SECONDS));
+    assertEquals(0, goAuth.exitValue());
+    assertEquals(
+        "https://registry.qits.example.org\nhttps://mirror.qits.example.org\n\n"
+            + "Authorization: Bearer " + TOKEN + "\n\n",
+        headers);
+
+    // 6. docker: a login per public registry host, token:<value>, written from the composed doc.
     String auth =
         Base64.getEncoder().encodeToString(("token:" + TOKEN).getBytes(StandardCharsets.UTF_8));
     assertEquals(
@@ -206,6 +227,29 @@ public class CiDaemonBootstrapTokenTest {
     assertTrue(
         Files.readString(work.resolve("home").resolve(".npmrc")).startsWith("fund=false\n//registry"),
         "appended, never clobbered");
+  }
+
+  /**
+   * qits-3142: while a githost toggle is on, the git helper answers both githosts — reads and
+   * pushes may go to different ones — and still nobody else. Off, only the clone host.
+   */
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  public void theGitHelperAnswersBothGithostsOnlyWhileAToggleIsOn() throws Exception {
+    assumeShell();
+    String answered = "username=oauth2\npassword=" + TOKEN + "\n\n";
+
+    Map<String, String> off = composedEnv();
+    assertEquals(0, runBootstrap(off).exitCode);
+    assertEquals(answered, gitCredential(off, "https", "githost.qits.example.org"));
+    assertEquals("", gitCredential(off, "https", "githost-go.qits.example.org"));
+
+    Map<String, String> on = SlotFixtures.compose(new CiSlotSpecs.GitHosts(true, false)).env();
+    assertEquals(answered, gitCredential(on, "https", "githost-go.qits.example.org"));
+    assertEquals(answered, gitCredential(on, "https", "githost.qits.example.org"));
+    assertEquals("", gitCredential(on, "https", "evil.example.com"));
+    assertEquals("", gitCredential(on, "https", "qits.example.org"));
+    assertEquals("", gitCredential(on, "ssh", "githost-go.qits.example.org"));
   }
 
   /**
@@ -521,7 +565,13 @@ public class CiDaemonBootstrapTokenTest {
    */
   private String bootstrapUnderTemp() {
     String shipped = CiSlotSettings.BOOTSTRAP;
-    for (String literal : List.of(DAEMON_PATH, TOKEN_SCRIPT_PATH, GIT_HELPER_PATH, SETTINGS_PATH)) {
+    for (String literal :
+        List.of(
+            DAEMON_PATH,
+            TOKEN_SCRIPT_PATH,
+            GIT_HELPER_PATH,
+            SETTINGS_PATH,
+            CiSlotSettings.GO_AUTH_COMMAND)) {
       assertTrue(shipped.contains(literal), literal + " moved");
     }
     assertTrue(shipped.contains(CACHES), "/caches moved");
@@ -530,6 +580,7 @@ public class CiDaemonBootstrapTokenTest {
         .replace(SETTINGS_PATH, path(SETTINGS_PATH).toString())
         .replace(TOKEN_SCRIPT_PATH, path(TOKEN_SCRIPT_PATH).toString())
         .replace(GIT_HELPER_PATH, path(GIT_HELPER_PATH).toString())
+        .replace(CiSlotSettings.GO_AUTH_COMMAND, path(CiSlotSettings.GO_AUTH_COMMAND).toString())
         .replace(DAEMON_PATH, path(DAEMON_PATH).toString());
   }
 

@@ -32,22 +32,20 @@ import org.junit.jupiter.api.extension.ExtendWith;
  * that jar as a test dependency, and qits-maintenance bumps the pin when the consumer releases a
  * changed pact. {@link ClasspathPactLoader} finds them all.
  *
- * <p><b>Eleven consumers pin a pact</b>. qits-workspaces-service since epic qits-1681 ({@code
+ * <p><b>Nine consumers pin a pact</b>. qits-workspaces-service since epic qits-1681 ({@code
  * eu.wohlben.qits:qits-workspaces-service-pacts-qits-ci-service}: the run a declared wait on a run
  * looks up). Seven since qits-1149: qits-landing-app ({@code
  * eu.wohlben.qits:qits-landing-app-pacts-qits-ci-service}), qits-artifacts-service ({@code
  * eu.wohlben.qits:qits-artifacts-service-pacts-qits-ci-service}), qits-bootstrap-cli,
  * qits-maintenance-service, qits-orchestrator-service, qits-platform-access-cli and
  * qits-projects-service (each {@code eu.wohlben.qits:<consumer>-pacts-qits-ci-service}), all
- * test-scoped in {@code service/pom.xml}. Three since qits-1284, one per frontend whose
- * {@code @qits/ui-components} calls qits-ci on its behalf: qits-projects-frontend,
- * qits-docs-frontend and qits-githost-frontend (each {@code
- * eu.wohlben.qits:<frontend>-pacts-qits-ci-service}, holding
- * {@code pacts/<frontend>_qits-ui-components-jslib_qits-ci-service.json} — the library sits in the
- * middle of the name, and the loader matches only the {@code _qits-ci-service.json} suffix); the
- * other eight frontends that once pinned one here were retired with epic qits-3038. All
- * three ask {@code listActiveRuns} under {@code a commit with a run in flight};
- * qits-projects-frontend also opens a run's reports ({@code listRunReports}, {@code
+ * test-scoped in {@code service/pom.xml}. One since qits-1284, the frontend whose
+ * {@code @qits/ui-components} calls qits-ci on its behalf: qits-projects-frontend ({@code
+ * eu.wohlben.qits:qits-projects-frontend-pacts-qits-ci-service}, holding
+ * {@code pacts/qits-projects-frontend_qits-ui-components-jslib_qits-ci-service.json} — the library
+ * sits in the middle of the name, and the loader matches only the {@code _qits-ci-service.json}
+ * suffix). Eleven more frontends pinned one until qits-3062 retired them. It asks {@code
+ * listActiveRuns} under {@code a commit with a run in flight}, and also opens a run's reports ({@code listRunReports}, {@code
  * getRunReport}, {@code listRunBaselineReports}) under {@code a run with reports: failing tests and
  * coverage}. Every state {@link ProviderStates} answers has its {@code @State} method below,
  * so a consumer pinned next needs no edit here unless it asks for a state nobody recorded. {@link ClasspathPactLoader#REQUIRED} is true, so a classpath that lost them

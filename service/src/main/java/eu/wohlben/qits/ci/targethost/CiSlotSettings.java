@@ -136,6 +136,8 @@ public class CiSlotSettings {
    *       line.
    *   <li>An {@code _authToken} for {@code registry.qits.$QITS_DOMAIN} and {@code
    *       mirror.qits.$QITS_DOMAIN}, the two npm hosts, appended to {@code ~/.npmrc}.
+   *   <li>{@link #GO_AUTH_COMMAND}, exported as {@code GOAUTH}: the run's bearer for the same two
+   *       hosts, which {@code GOPROXY} names (qits-3107).
    * </ul>
    *
    * <p><b>It points Maven, npm and pnpm at the target's cache volumes</b> (qits-1655): {@link
@@ -295,7 +297,14 @@ public class CiSlotSettings {
       while IFS= read -r line && [ -n "$line" ]; do
         case "$line" in host=*) host=${line#host=};; protocol=*) protocol=${line#protocol=};; esac
       done
-      [ -n "$githost" ] && [ "$host" = "$githost" ] || exit 0
+      # $QITS_CI_GIT_EXTRA_HOSTS is set only while a githost toggle is on (qits-3142; remove with
+      # qits-3168): it names today's githost and the Go githost, which both run until the cutover.
+      known=
+      [ -n "$githost" ] && [ "$host" = "$githost" ] && known=yes
+      if [ -n "$host" ] && [ -n "$QITS_CI_GIT_EXTRA_HOSTS" ]; then
+        case ",$QITS_CI_GIT_EXTRA_HOSTS," in *",$host,"*) known=yes;; esac
+      fi
+      [ -n "$known" ] || exit 0
       case "$protocol" in http|https) ;; *) exit 0;; esac
       [ -n "$QITS_TOKEN" ] || exit 0
       printf 'username=oauth2\\npassword=%s\\n\\n' "$QITS_TOKEN"
@@ -384,6 +393,25 @@ public class CiSlotSettings {
           done
         else
           echo "qits-ci: the home directory is not writable, so npm holds no platform credential" >&2
+        fi
+        # And Go's (qits-3107): GOPROXY names the registry and the mirror, and both are gated. Go
+        # asks $GOAUTH's command for request headers (go help goauth, Go 1.24 on); this one answers
+        # those two hosts with the run's bearer, read from the environment when go asks, so the
+        # token is written to no file. GOAUTH is the script's path alone: go runs the first word
+        # as a program, with no shell, so "command <path>" looks for a program named `command`,
+        # which Debian does not have; go then sends no header, and every fetch gets 401.
+        if [ -n "$QITS_DOMAIN" ]; then
+          cat > /tmp/qits-goauth <<'EOF'
+      #!/bin/sh
+      # GOAUTH's command: one credential set, the two platform hosts and the run's bearer. Any URL
+      # go names as an argument is the same answer. No token, no headers.
+      [ -n "$QITS_TOKEN" ] && [ -n "$QITS_DOMAIN" ] || exit 0
+      printf 'https://registry.qits.%s\nhttps://mirror.qits.%s\n\nAuthorization: Bearer %s\n\n' \
+        "$QITS_DOMAIN" "$QITS_DOMAIN" "$QITS_TOKEN"
+      EOF
+          chmod 0700 /tmp/qits-goauth
+          GOAUTH=/tmp/qits-goauth
+          export GOAUTH
         fi
       fi
       # Every maven call in every step retries a failed download, a connect timeout included
@@ -512,6 +540,13 @@ public class CiSlotSettings {
    * interpolates nothing at all; this constant is what a caller and a test may name.
    */
   static final String DEPLOY_SETTINGS_FILE = "/tmp/qits-deploy-settings.xml";
+
+  /**
+   * The command {@code GOAUTH} names, written by BOOTSTRAP when the step holds a token (qits-3107).
+   * {@code GOAUTH} is this path and nothing else: go runs its first word as a program, with no
+   * shell between, so a {@code command} prefix fails where no {@code command} binary exists.
+   */
+  static final String GO_AUTH_COMMAND = "/tmp/qits-goauth";
 
   /**
    * Which daemon binary a run started right now downloads: the version of the protocol dependency

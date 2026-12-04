@@ -77,6 +77,29 @@ public class CiContractsTest {
   }
 
   @Test
+  public void aGoCoordinateIsTheModulePathBelowThePlatformPrefix() {
+    // epic qits-3101: the prefix qits.<QITS_DOMAIN>/ holds the domain, which the CLI adds.
+    CiContracts landing =
+        contracts(
+            """
+            contracts:
+              application: qits-landing
+              golden-masters: { from: golden-masters/, packages: [go] }
+              pacts:
+                qits-githost-goservice: { packages: [npm, go] }
+            """);
+    assertEquals(
+        List.of(
+            "qits-landing-golden-masters",
+            "@qits/landing-app-pacts-qits-githost-goservice",
+            "qits-landing-app-pacts-qits-githost-goservice"),
+        landing.packages("qits-landing-app").stream().map(Package::name).toList());
+    assertEquals(
+        CiArtifact.Type.GO,
+        landing.packages("qits-landing-app").getLast().artifact().type());
+  }
+
+  @Test
   public void theNpmRuleDropsOneQitsPrefixFromTheConsumerAndNoneFromTheProvider() {
     assertEquals(
         "@qits/landing-app-pacts-qits-projects-service",
@@ -178,8 +201,8 @@ public class CiContractsTest {
             .getMessage();
     assertTrue(
         cargo.contains(
-            "contracts.pacts.qits-projects-service.packages names 'cargo' — this qits-ci packages maven and"
-                + " npm"),
+            "contracts.pacts.qits-projects-service.packages names 'cargo' — this qits-ci packages maven,"
+                + " npm and go"),
         cargo);
     assertTrue(
         refused(

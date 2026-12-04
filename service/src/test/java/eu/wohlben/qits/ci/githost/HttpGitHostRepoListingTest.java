@@ -180,6 +180,18 @@ public class HttpGitHostRepoListingTest {
     return listing("http://127.0.0.1:" + port);
   }
 
+  /** qits-3142: the listing is read from the Go githost only while githost-go-api-reads is on. */
+  @Test
+  public void theListingFollowsTheApiReadsToggle() {
+    HttpGitHostRepoListing listing = listing("http://127.0.0.1:1");
+    listing.githostGoUrl = "https://githost-go.qits.example.org";
+    assertEquals("http://127.0.0.1:1/git", listing.listingUrl());
+    listing.toggles = slug -> false;
+    assertEquals("http://127.0.0.1:1/git", listing.listingUrl());
+    listing.toggles = slug -> slug.equals(eu.wohlben.qits.ci.toggles.GithostToggles.API_READS);
+    assertEquals("https://githost-go.qits.example.org/git", listing.listingUrl());
+  }
+
   private HttpGitHostRepoListing listing(String gitHostUrl) {
     return listing(gitHostUrl, "machine-token");
   }

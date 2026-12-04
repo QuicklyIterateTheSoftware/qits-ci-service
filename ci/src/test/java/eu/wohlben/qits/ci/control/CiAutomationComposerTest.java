@@ -202,7 +202,8 @@ public class CiAutomationComposerTest {
     // postlude, qits-1687 named the fold on every ending and added the outside-paths report,
     // qits-1563 moved every file the step writes into a mktemp directory of the run's own, and
     // qits-2512 told a push the git host refused by HTTP status apart from a genuine ref
-    // rejection, so the postlude no longer blames the fold for the host's own refusal.
+    // rejection, so the postlude no longer blames the fold for the host's own refusal. qits-3142
+    // pushes to $QITS_CI_PUSH_URL when a lease has one (the githost-go-writes toggle).
     String path = "ci/src/main/resources/platform-pipelines/automations/screenshot-baselines.yml";
     String kindFile = Files.readString(Path.of("..").resolve(path));
     try (var in =
@@ -1513,6 +1514,187 @@ public class CiAutomationComposerTest {
     assertEquals(0, run.exit, run.output);
     assertTrue(run.output.contains("unchanged"), run.output);
     assertFalse(run.output.contains("fake qits"), run.output);
+  }
+
+  // --- the dependency-bump kind's go arm, run (qits-3116) -----------------------------------------
+
+  /** The internal module the Go tests bump: under `qits.<QITS_DOMAIN>/`, as runStep sets it. */
+  private static final String GO_LIB = "qits.example.invalid/lib";
+
+  private static final String GO_OLD = "v0.20260101.1";
+
+  private static final String GO_NEW = "v0.20261204.81632";
+
+  private static final String GO_MAIN =
+      "package main\n\nimport \"" + GO_LIB + "\"\n\nfunc main() { println(lib.V) }\n";
+
+  private static String goMod(String version) {
+    return "module qits.example.invalid/svc\n\ngo 1.22\n\nrequire " + GO_LIB + " " + version + "\n";
+  }
+
+  private static boolean goAvailable() {
+    try {
+      Process process = new ProcessBuilder("go", "version").redirectErrorStream(true).start();
+      process.getInputStream().readAllBytes();
+      return process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /**
+   * A GOPROXY on disk serving {@link #GO_LIB} at both versions, and the environment that points go
+   * at it, as the lease points go at the registry and the mirror. The module cache is writable so
+   * the temporary directory can be removed.
+   */
+  private static Map<String, String> goProxy(Path dir) throws Exception {
+    Path versions = dir.resolve("proxy").resolve(GO_LIB).resolve("@v");
+    Files.createDirectories(versions);
+    Files.writeString(versions.resolve("list"), GO_OLD + "\n" + GO_NEW + "\n");
+    for (String version : List.of(GO_OLD, GO_NEW)) {
+      String mod = "module " + GO_LIB + "\n\ngo 1.22\n";
+      Files.writeString(
+          versions.resolve(version + ".info"),
+          "{\"Version\":\"" + version + "\",\"Time\":\"2026-01-01T00:00:00Z\"}");
+      Files.writeString(versions.resolve(version + ".mod"), mod);
+      try (java.util.zip.ZipOutputStream zip =
+          new java.util.zip.ZipOutputStream(Files.newOutputStream(versions.resolve(version + ".zip")))) {
+        String prefix = GO_LIB + "@" + version + "/";
+        zip.putNextEntry(new java.util.zip.ZipEntry(prefix + "go.mod"));
+        zip.write(mod.getBytes(StandardCharsets.UTF_8));
+        zip.closeEntry();
+        zip.putNextEntry(new java.util.zip.ZipEntry(prefix + "lib.go"));
+        zip.write(("package lib\n\nconst V = \"" + version + "\"\n").getBytes(StandardCharsets.UTF_8));
+        zip.closeEntry();
+      }
+    }
+    return Map.of(
+        "GOPROXY", "file://" + dir.resolve("proxy").toAbsolutePath(),
+        "GONOSUMDB", "qits.example.invalid",
+        "GOFLAGS", "-modcacherw",
+        "GOPATH", dir.resolve("gopath").toAbsolutePath().toString(),
+        "GOCACHE", dir.resolve("gocache").toAbsolutePath().toString(),
+        "GOTOOLCHAIN", "local");
+  }
+
+  /** The go.sum a repository requiring {@link #GO_OLD} commits, written by go itself. */
+  private static String goSum(Path dir, Map<String, String> goEnv) throws Exception {
+    Path module = dir.resolve("gen");
+    Files.createDirectories(module);
+    Files.writeString(module.resolve("go.mod"), goMod(GO_OLD));
+    Files.writeString(module.resolve("main.go"), GO_MAIN);
+    ProcessBuilder builder =
+        new ProcessBuilder("go", "mod", "tidy").directory(module.toFile()).redirectErrorStream(true);
+    builder.environment().putAll(goEnv);
+    Process process = builder.start();
+    String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertTrue(process.waitFor(60, TimeUnit.SECONDS));
+    assertEquals(0, process.exitValue(), out);
+    return Files.readString(module.resolve("go.sum"));
+  }
+
+  private static Map<String, String> goStepEnv(Map<String, String> goEnv) {
+    Map<String, String> env = new java.util.HashMap<>(FAKE_CLI_ENV);
+    env.putAll(goEnv);
+    return env;
+  }
+
+  private static String goChange(String name, String to, String manifest) {
+    return "[{\"ecosystem\":\"go\",\"manifestPath\":\""
+        + manifest
+        + "\",\"name\":\""
+        + name
+        + "\",\"from\":\""
+        + GO_OLD
+        + "\",\"to\":\""
+        + to
+        + "\"}]";
+  }
+
+  @Test
+  public void aGoBumpMovesAnInternalModuleAndRewritesGoSum(@TempDir Path dir) throws Exception {
+    assumeTrue(goAvailable(), "go is not installed on this host");
+    Map<String, String> goEnv = goProxy(dir);
+    String sum = goSum(dir, goEnv);
+    // A release calver and the GOPROXY spelling reach the same version, under either shell.
+    Map<String, String> versions = Map.of("bash", "2026.1204.81632", "sh", GO_NEW);
+    for (Map.Entry<String, String> shell : versions.entrySet()) {
+      Scratch scratch = new Scratch(dir.resolve(shell.getKey()), "dependency-bump", "bump");
+      scratch.foldWith(
+          Map.of("svc/go.mod", goMod(GO_OLD), "svc/go.sum", sum, "svc/main.go", GO_MAIN), Map.of());
+      Result run =
+          scratch.runStep(
+              shell.getKey(),
+              dependencyBumpStep(fakeChangelogCli(dir.resolve(shell.getKey() + "-store"), "", 0)),
+              bumpPayload(
+                  scratch,
+                  goChange(GO_LIB, shell.getValue(), "svc/go.mod"),
+                  "\"svc/go.mod\",\"svc/go.sum\""),
+              goStepEnv(goEnv));
+
+      assertEquals(0, run.exit, shell.getKey() + ":\n" + run.output);
+      assertTrue(run.output.contains("bumped " + GO_LIB + " to " + GO_NEW + " in svc/go.mod"), run.output);
+      String pushed = scratch.originRev("refs/heads/" + BUMP_BRANCH);
+      assertEquals(
+          "svc/go.mod\nsvc/go.sum",
+          scratch.git(scratch.origin, "diff-tree", "--no-commit-id", "--name-only", "-r", pushed),
+          "go.mod and the go.sum go wrote, nothing else");
+      assertEquals(
+          goMod(GO_NEW).trim(), scratch.git(scratch.origin, "show", pushed + ":svc/go.mod"));
+      String written = scratch.git(scratch.origin, "show", pushed + ":svc/go.sum");
+      assertTrue(written.contains(GO_LIB + " " + GO_NEW + " h1:"), written);
+      assertTrue(written.contains(GO_LIB + " " + GO_NEW + "/go.mod h1:"), written);
+      assertFalse(written.contains(GO_OLD), written);
+      assertTrue(
+          scratch
+              .git(scratch.origin, "log", "-1", "--format=%b", pushed)
+              .startsWith("- go " + GO_LIB + " " + GO_OLD + " -> " + GO_NEW + " (svc/go.mod)"),
+          scratch.git(scratch.origin, "log", "-1", "--format=%b", pushed));
+    }
+  }
+
+  @Test
+  public void aGoBumpThatIsNotAnInternalReleaseIsRefusedAndPushesNothing(@TempDir Path dir)
+      throws Exception {
+    assumeTrue(goAvailable(), "go is not installed on this host");
+    Map<String, String> goEnv = goProxy(dir);
+    Scratch scratch = new Scratch(dir.resolve("scratch"), "dependency-bump", "bump");
+    scratch.foldWith(
+        Map.of("svc/go.mod", goMod(GO_OLD), "svc/go.sum", goSum(dir, goEnv), "svc/main.go", GO_MAIN),
+        Map.of());
+    String step = dependencyBumpStep(fakeChangelogCli(dir.resolve("store"), "", 0));
+    String both = "\"svc/go.mod\",\"svc/go.sum\"";
+    // The change, the commit paths, and what the refusal says.
+    List<List<String>> refusals =
+        List.of(
+            List.of(goChange("golang.org/x/sys", "v0.1.0", "svc/go.mod"), both,
+                "only the platform's own Go modules (qits.example.invalid/...) are bumped"),
+            List.of(goChange("qits.example.invalid.evil.org/lib", GO_NEW, "svc/go.mod"), both,
+                "only the platform's own Go modules"),
+            List.of(goChange("qits.example.invalid/../x", GO_NEW, "svc/go.mod"), both,
+                "refusing an implausible Go module path"),
+            List.of(goChange(GO_LIB, "v1.2.3", "svc/go.mod"), both,
+                "neither v0.<YYYYMMDD>.<time> nor a release calver: v1.2.3"),
+            List.of(goChange(GO_LIB, "v0.20261204.081632", "svc/go.mod"), both,
+                "refusing an implausible Go version"),
+            List.of(goChange(GO_LIB, "2026.1340.1", "svc/go.mod"), both,
+                "refusing an implausible Go version"),
+            List.of(goChange(GO_LIB, "latest", "svc/go.mod"), both,
+                "neither v0.<YYYYMMDD>.<time> nor a release calver"),
+            List.of(goChange(GO_LIB, GO_NEW, "svc/main.go"), both,
+                "whose manifest is not a go.mod"),
+            List.of(goChange("qits.example.invalid/other", GO_NEW, "svc/go.mod"), both,
+                "requires no module qits.example.invalid/other"),
+            List.of(goChange(GO_LIB, GO_NEW, "svc/go.mod"), "\"svc/go.mod\"",
+                "svc/go.sum changes with svc/go.mod but is not among the payload's commitPaths"));
+    for (List<String> refusal : refusals) {
+      Result run =
+          scratch.runStep(
+              "bash", step, bumpPayload(scratch, refusal.get(0), refusal.get(1)), goStepEnv(goEnv));
+      assertEquals(1, run.exit, refusal.get(2) + ":\n" + run.output);
+      assertTrue(run.output.contains(refusal.get(2)), refusal.get(2) + ":\n" + run.output);
+    }
+    assertEquals("", scratch.originRevOrEmpty("refs/heads/" + BUMP_BRANCH), "nothing was pushed");
   }
 
   // --- the dependency-bump kind's pact adopt, run (qits-1952) ------------------------------------
