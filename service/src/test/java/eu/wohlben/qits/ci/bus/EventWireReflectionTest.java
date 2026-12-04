@@ -16,7 +16,6 @@ import eu.wohlben.qits.eventstream.QitsRawEventListener;
 import eu.wohlben.qits.eventstream.control.CanonicalJson;
 import eu.wohlben.qits.eventstream.control.EventEnvelope;
 import eu.wohlben.qits.eventstream.control.EventFrame;
-import eu.wohlben.qits.githost.events.SCMPublishCommit;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.enterprise.inject.Any;
@@ -81,15 +80,15 @@ public class EventWireReflectionTest {
             BuildFailed.class,
             BuildStatusChanged.class,
             SoftwareRelease.class,
-            SCMPublishCommit.class,
             RepositoryRenamed.class,
             ReleaseRequestStateChanged.class,
             ApprovalRequirementChanged.class,
             eu.wohlben.qits.ci.targethost.TargetLeaseChanged.class),
         Set.of(registration.targets()),
-        "the four build events out, the push, the rename, the two release-request gate events and"
-            + " qits-system's lease event in — a tenth event type is added here; the library's own"
-            + " wire types are the eventstream extension's (qits-2055)");
+        "the four build events out, the rename, the two release-request gate events and"
+            + " qits-system's lease event in — a ninth event type is added here; the library's own"
+            + " wire types are the eventstream extension's (qits-2055); the git host's events are"
+            + " walked, never bound (qits-3177)");
   }
 
   /**

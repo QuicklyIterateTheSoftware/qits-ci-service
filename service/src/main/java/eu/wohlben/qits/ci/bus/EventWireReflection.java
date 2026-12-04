@@ -5,7 +5,6 @@ import eu.wohlben.qits.ci.events.BuildStatusChanged;
 import eu.wohlben.qits.ci.events.BuildSuccessful;
 import eu.wohlben.qits.ci.events.SoftwareRelease;
 import eu.wohlben.qits.ci.targethost.TargetLeaseChanged;
-import eu.wohlben.qits.githost.events.SCMPublishCommit;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 
 /**
@@ -36,30 +35,17 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
  * <p><b>Why these types.</b> They are the whole of what crosses the wire: {@link BuildSuccessful} is
  * serialized on the way out and deserialized on the way back in (the round trip is one service),
  * {@link SoftwareRelease} is serialized on the way out and never read back here — qits-ci publishes
- * that name and subscribes to nothing under it — {@link SCMPublishCommit} is another repository's
- * record and is only ever read <em>in</em>, the PUT body and the frame are the
- * library's own (below). A listener for a second event type needs
+ * that name and subscribes to nothing under it — and the PUT body and the frame are the library's
+ * own (below). A listener for a second event type needs
  * its class added here, and {@code EventWireReflectionTest} asserts that against the registered
  * listener beans rather than leaving it to be remembered.
  *
- * <p><b>An event this service only CONSUMES is on this list for the mirror of the reason a
- * published-only one is.</b> {@link SCMPublishCommit} arrives from qits-githost and used to be
- * <em>bound</em> here with {@code CanonicalJson.payloadTo} — Jackson finding a record's components
- * by reflection again, on the reading side this time. Unregistered, the binary would have thrown on
- * every push and settled it unbuilt as poison: CI stopping quietly, with one WARN per push. That
- * the class comes from a jar another repository publishes changed nothing — the registration is a
- * statement about this image.
- *
- * <p><b>Its binder retired on 2026-09-05 and the entry stays, deliberately.</b> {@code
- * ScmPublishCommitListener} was the last {@code payloadTo} of this type; an ordinary push triggers
- * nothing now, and the same event reaches the generic trigger engine, which <em>walks</em> payloads
- * with {@code readTree} and owes no registration. So the entry buys the binary nothing today. It is
- * kept because the type has not left this image's wire vocabulary — a repository may declare {@code
- * event: SCMPublishCommit} in a trigger file, this repo's own suite round-trips the record through
- * the real {@code CanonicalJson} ({@code bus/ScmPushFrames}), and the day anything binds it again the
- * failure would be native-only and silent. Registering a type nothing binds costs image size;
- * un-registering one something binds costs every occurrence of that event. That is not a symmetric
- * trade.
+ * <p><b>The git host's events are not on this list (qits-3177).</b> {@code SCMPublishCommit} and
+ * the other ref moves reach the generic trigger engine, which <em>walks</em> payloads with {@code
+ * readTree} and owes no registration. Nothing here binds them, and this service no longer depends
+ * on the git host's vocabulary jar, which has no home once the Java git host retires. A listener
+ * that ever binds one transcribes it as a local record, as {@link RepositoryRenamed} is, and
+ * registers it here.
  *
  * <p><b>{@link RepositoryRenamed} is the entry that buys the binary something today</b>, and it is
  * the ordinary case this list is for rather than an exception to any of the above. It is qits-projects'
@@ -68,8 +54,7 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
  * fields, all of them read. Unregistered, the binary would fail that bind on every rename, WARN once
  * and settle the event as poison, and this service's stale rows would stay stale with the repair
  * silently never running. That the record is declared in this repository rather than arriving in a
- * jar changes nothing: the registration is a statement about this image, exactly as it is for {@link
- * SCMPublishCommit}.
+ * jar changes nothing: the registration is a statement about this image.
  *
  * <p><b>{@link ReleaseRequestStateChanged} and {@link ApprovalRequirementChanged} are two more of
  * qits-projects' events bound the same way</b> (epic qits-732): their listeners end a CI slot held for
@@ -128,7 +113,6 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
       BuildFailed.class,
       BuildStatusChanged.class,
       SoftwareRelease.class,
-      SCMPublishCommit.class,
       RepositoryRenamed.class,
       ReleaseRequestStateChanged.class,
       ApprovalRequirementChanged.class,

@@ -86,19 +86,6 @@
             <artifactId>qits-ci-events</artifactId>
         </dependency>
         <dependency>
-            <!-- qits-githost's event vocabulary, and the ONE compile-time dependency this service
-                 has on another context. It is a vocabulary rather than a client: four records and
-                 the bus, no HTTP, no address, nothing to call. That is what "Adding a dependency on
-                 another context" in AGENTS.md forbids and this does not — a published event's
-                 shape is exactly the kind of contract a jar may carry, and the alternative is
-                 reading another service's payload by string key.
-
-                 bus/ScmPublishCommitListener binds SCMPublishCommit by name, which is a
-                 compile-time use and belongs in the pom that makes it. -->
-            <groupId>${project.groupId}</groupId>
-            <artifactId>qits-githost-events</artifactId>
-        </dependency>
-        <dependency>
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-arc</artifactId>
         </dependency>

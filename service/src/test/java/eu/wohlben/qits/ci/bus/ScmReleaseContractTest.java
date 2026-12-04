@@ -87,9 +87,10 @@ import org.junit.jupiter.api.Test;
  *
  * <h2>Why this is not {@link ScmPublishTagContractTest}'s mechanism</h2>
  *
- * <p>That test resolves its two strings against the real {@code SCMPublishTag}, because
- * {@code qits-githost-events} is a dependency of this module. The same move is not available here
- * and the reason is not a preference: <b>neither publisher of this event ships a vocabulary jar.</b>
+ * <p>That test used to resolve its two strings against the real {@code SCMPublishTag}, from the
+ * git host's vocabulary jar; since qits-3177 it holds them to a transcription as well
+ * ({@code GitHostWire}). A resolution was not available here either, and the reason is not a
+ * preference: <b>neither publisher of this event ships a vocabulary jar.</b>
  * Measured on 2026-08-12 against the platform Maven registry — it serves {@code qits-githost-events}
  * and {@code qits-eventstream} and answers {@code nothing is deployed} for
  * {@code eu/wohlben/qits/qits-workspaces-events}. qits-projects, which publishes it now, is the same

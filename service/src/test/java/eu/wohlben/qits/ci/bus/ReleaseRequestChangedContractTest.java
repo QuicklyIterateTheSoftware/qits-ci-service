@@ -61,9 +61,9 @@ import org.junit.jupiter.api.Test;
  *
  * <h2>Why this is a transcription and not a resolution against the real record</h2>
  *
- * <p>{@code ScmPublishTagContractTest} resolves its two strings against the real {@code
- * SCMPublishTag}, because {@code qits-githost-events} is a dependency of this module. That move is
- * not available here for the reason {@code ScmReleaseContractTest} states at length about
+ * <p>A resolution against a publisher's own record would need its vocabulary jar, which this
+ * module no longer takes from anyone (qits-3177; {@code ScmPublishTagContractTest} is a
+ * transcription now too). It is not available here for the reason {@code ScmReleaseContractTest} states at length about
  * qits-workspaces: <b>qits-projects publishes no vocabulary jar</b>, deliberately and by its own
  * ruling — a jar the platform's Maven registry does not serve resolves from a developer's {@code
  * ~/.m2} and fails inside a release pipeline's own step container, which is a red release rather

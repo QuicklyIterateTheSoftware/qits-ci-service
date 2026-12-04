@@ -1158,10 +1158,11 @@ parser. Three things about the retirement are worth keeping in front of you:
   what cause runs now, and both are stamped exactly the same way. A null `trigger_event_id` — a run
   nothing announced, publishing a root — is left only on historical push rows.
 
-The dependency this adds is `eu.wohlben.qits:qits-githost-events`, the vocabulary jar — four records
-and the bus, no client and no address. It is the only compile-time dependency this repo has on
-another context, and "Adding a dependency on another context" below is about *clients*, not about a
-published event's shape.
+This repo depends on no vocabulary jar of the git host's (qits-3177; it used to depend on
+`eu.wohlben.qits:qits-githost-events`, which has no home once the Java git host retires). The git
+host's events are read by name and walked with `readTree`; the tests build them from
+`bus/GitHostWire`, a transcription of the wire fields, as `bus/ScmReleaseContractTest` transcribes
+`SCMRelease`.
 
 Change one and you mint a brand-new consumer: the old claims are orphaned and the new id initializes
 at the head of the log, silently skipping everything in between. Reuse one and a listener inherits
