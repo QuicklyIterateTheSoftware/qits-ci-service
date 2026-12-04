@@ -9,6 +9,7 @@ import eu.wohlben.qits.ci.entity.CiRunStatus;
 import eu.wohlben.qits.ci.entity.StepImages;
 import eu.wohlben.qits.ci.idp.IdpCommissioner;
 import eu.wohlben.qits.ci.idp.RunCommissions;
+import eu.wohlben.qits.ci.toggles.GithostToggles;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.annotation.PreDestroy;
@@ -128,6 +129,13 @@ public class CiLeases {
   @Inject CiSlotSettings settings;
 
   @Inject CiSlotAddresses addresses;
+
+  /**
+   * The githost toggles a lease's git addresses follow (qits-3142; remove with qits-3168). Read
+   * when a lease is composed: the env is fixed for the lease's life, so a flip reaches the next
+   * lease, not a running one. Off unless injected.
+   */
+  @Inject GithostToggles toggles = GithostToggles.OFF;
 
   @Inject LeaseStepRunner steps;
 
@@ -259,7 +267,8 @@ public class CiLeases {
                 slotImageOf(row),
                 CiRunService.runEnv(candidate.get().request())),
             token,
-            trustAnchors.envEntry());
+            trustAnchors.envEntry(),
+            gitHosts());
     SystemLeases.LeaseView lease;
     try {
       lease =
@@ -637,6 +646,13 @@ public class CiLeases {
   }
 
   /** The address plane a lease's environment is composed from, or empty with no public domain. */
+  /** The githost toggles, read now for the lease about to be composed (qits-3142, qits-3168). */
+  CiSlotSpecs.GitHosts gitHosts() {
+    GithostToggles read = toggles == null ? GithostToggles.OFF : toggles;
+    return new CiSlotSpecs.GitHosts(
+        read.on(GithostToggles.CI_READS), read.on(GithostToggles.WRITES));
+  }
+
   Optional<CiSlotAddresses.Plane> plane() {
     return addresses.plane();
   }
