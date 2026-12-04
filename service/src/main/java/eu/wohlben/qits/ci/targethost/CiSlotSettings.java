@@ -297,7 +297,14 @@ public class CiSlotSettings {
       while IFS= read -r line && [ -n "$line" ]; do
         case "$line" in host=*) host=${line#host=};; protocol=*) protocol=${line#protocol=};; esac
       done
-      [ -n "$githost" ] && [ "$host" = "$githost" ] || exit 0
+      # $QITS_CI_GIT_EXTRA_HOSTS is set only while a githost toggle is on (qits-3142; remove with
+      # qits-3168): it names today's githost and the Go githost, which both run until the cutover.
+      known=
+      [ -n "$githost" ] && [ "$host" = "$githost" ] && known=yes
+      if [ -n "$host" ] && [ -n "$QITS_CI_GIT_EXTRA_HOSTS" ]; then
+        case ",$QITS_CI_GIT_EXTRA_HOSTS," in *",$host,"*) known=yes;; esac
+      fi
+      [ -n "$known" ] || exit 0
       case "$protocol" in http|https) ;; *) exit 0;; esac
       [ -n "$QITS_TOKEN" ] || exit 0
       printf 'username=oauth2\\npassword=%s\\n\\n' "$QITS_TOKEN"

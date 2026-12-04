@@ -230,6 +230,29 @@ public class CiDaemonBootstrapTokenTest {
   }
 
   /**
+   * qits-3142: while a githost toggle is on, the git helper answers both githosts — reads and
+   * pushes may go to different ones — and still nobody else. Off, only the clone host.
+   */
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  public void theGitHelperAnswersBothGithostsOnlyWhileAToggleIsOn() throws Exception {
+    assumeShell();
+    String answered = "username=oauth2\npassword=" + TOKEN + "\n\n";
+
+    Map<String, String> off = composedEnv();
+    assertEquals(0, runBootstrap(off).exitCode);
+    assertEquals(answered, gitCredential(off, "https", "githost.qits.example.org"));
+    assertEquals("", gitCredential(off, "https", "githost-go.qits.example.org"));
+
+    Map<String, String> on = SlotFixtures.compose(new CiSlotSpecs.GitHosts(true, false)).env();
+    assertEquals(answered, gitCredential(on, "https", "githost-go.qits.example.org"));
+    assertEquals(answered, gitCredential(on, "https", "githost.qits.example.org"));
+    assertEquals("", gitCredential(on, "https", "evil.example.com"));
+    assertEquals("", gitCredential(on, "https", "qits.example.org"));
+    assertEquals("", gitCredential(on, "ssh", "githost-go.qits.example.org"));
+  }
+
+  /**
    * MAVEN_ARGS is appended to, never assigned: a step image may already set it, and clobbering it
    * would break that image's builds.
    */
