@@ -4057,6 +4057,31 @@ public class CiReleaseComposerTest {
   }
 
   @Test
+  public void theGoCheckRefusesGoFilesOnPathsThatWouldSplitOrExpandInTheShell(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    // Security review: `for file in $files` split on spaces and expanded `*`, so a directory named
+    // `*` or `a b` could make the loop read other files and skip the real one.
+    for (String dir : List.of("*", "a b", "x\ny")) {
+      Path tree = Files.createDirectories(work.resolve("tree-" + Math.abs(dir.hashCode())));
+      write(tree, "go.mod", "module qits.example.org/x\n");
+      write(tree, dir + "/go.mod", "module qits.example.org/x/y\nreplace a => /etc\n");
+
+      Map.Entry<Integer, String> result = runGoCheck(tree, Map.of());
+
+      String output = result.getValue();
+      assertEquals(1, result.getKey(), dir + "\n" + output);
+      assertTrue(
+          output.startsWith(
+              "qits-ci: these Go files sit on paths with characters outside A-Z a-z 0-9 . _ / @ + -,"
+                  + " which this check does not read; rename the directories:\n"),
+          output);
+      // Each printed line is indented, so a newline in the name shows as two indented lines.
+      assertTrue(
+          output.contains("  ./" + dir.replace("\n", "\n  ") + "/go.mod\n"), dir + "\n" + output);
+    }
+  }
+
+  @Test
   public void theMigrationCheckReadsAGoRepositorysMigrationsDirectory(
       @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
     // The golib migrator applies Flyway-named files (qits-3125); a Go tree keeps them in migrations/.

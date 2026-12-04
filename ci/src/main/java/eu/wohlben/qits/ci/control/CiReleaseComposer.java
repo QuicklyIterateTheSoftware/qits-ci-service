@@ -2474,6 +2474,11 @@ public final class CiReleaseComposer {
    *       qits-artifacts and are in no public checksum database; every other module is.
    * </ul>
    *
+   * <p>A go.mod or go.work on a path with a character outside {@code [A-Za-z0-9._/@+-]} — a
+   * space, a newline, a glob character — is refused before anything iterates (security review):
+   * such a name would split or expand in the shell loop and could hide the real file. find selects
+   * both sets itself, and the loop runs with globbing off and only newlines splitting.
+   *
    * <p>A tree with a Go module and no {@code go} command is refused, since nothing can read it. A
    * missing go.sum entry needs no check here: the go command refuses it under its default {@code
    * -mod=readonly}. {@code vendor}, {@code target}, {@code node_modules} and {@code .git} are
@@ -2488,10 +2493,21 @@ public final class CiReleaseComposer {
         set -eu
         : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no Go module origin can be checked}"
         internal="qits.$QITS_DOMAIN"
+        # Every go.mod and go.work, and only paths of a safe set of characters: a name with a space, a
+        # newline or a glob character would split or expand in the loop below and hide the real file, so
+        # such a path is refused outright, by find itself, before anything iterates over it.
+        unsafe=$(find . \\( -name .git -o -name node_modules -o -name target -o -name vendor \\) -prune \\
+          -o -type f \\( -name go.mod -o -name go.work \\) -path '*[!A-Za-z0-9._/@+-]*' -print)
         files=$(find . \\( -name .git -o -name node_modules -o -name target -o -name vendor \\) -prune \\
-          -o -type f \\( -name go.mod -o -name go.work \\) -print | sort)
-        if [ -z "$files" ]; then
+          -o -type f \\( -name go.mod -o -name go.work \\) ! -path '*[!A-Za-z0-9._/@+-]*' -print | sort)
+        if [ -z "$files" ] && [ -z "$unsafe" ]; then
           exit 0
+        fi
+        if [ -n "$unsafe" ]; then
+          echo "qits-ci: these Go files sit on paths with characters outside A-Z a-z 0-9 . _ / @ + -," \\
+            "which this check does not read; rename the directories:" >&2
+          printf '%s\\n' "$unsafe" | sed 's/^/  /' >&2
+          exit 1
         fi
         if ! command -v go >/dev/null 2>&1; then
           echo "qits-ci: this tree has Go modules and this step has no go command to read them" >&2
@@ -2654,7 +2670,11 @@ public final class CiReleaseComposer {
             esac ;;
         esac
         modules=0
+        old_ifs=$IFS
+        set -f
+        IFS=$nl
         for file in $files; do
+          IFS=$old_ifs
           modules=$((modules + 1))
           dir=${file%/*}
           case "$file" in
@@ -2706,7 +2726,10 @@ public final class CiReleaseComposer {
           done <<EOF
         $rows
         EOF
+          IFS=$nl
         done
+        IFS=$old_ifs
+        set +f
         if [ "$refused" -ne 0 ]; then
           echo "qits-ci: a Go build here builds only from this checkout and from GOPROXY, every" \\
             "module checked against go.sum and the checksum database" >&2
