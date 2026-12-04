@@ -715,7 +715,9 @@ so the prelude's `/tmp/qits-go-origins.sh` checks what can get around that, read
 `go mod edit -json`/`go work edit -json` and the environment with `go env` (so quoting, the go env
 file and `GOROOT/go.env` are read as go reads them): a `replace` or `go.work`
 `use` naming an absolute path or a directory outside the checkout, `GOFLAGS` with `-insecure`, `-modfile`
-or `-mod=mod` in any spelling, `GOINSECURE`, `GOSUMDB=off`, a plain `http://` `GOPROXY`, and a `GONOSUMDB`/`GOPRIVATE`/`GONOPROXY` naming anything but
+or `-mod=mod` in any spelling, `GOINSECURE`, a `GOPROXY` entry that is not `https://`, `direct` or `off`, a `GOSUMDB` other than
+`sum.golang.org` (optionally through an https address under `qits.$QITS_DOMAIN`), a `GOWORK` other
+than `off` or a go.work in the checkout, and a `GONOSUMDB`/`GOPRIVATE`/`GONOPROXY` naming anything but
 the platform's own module prefix `qits.$QITS_DOMAIN`. It says nothing in a tree with no `go.mod`.
 The lease sets `GONOSUMDB=qits.<domain>` for every step, and `GOPROXY` in the same place
 (`CiSlotAddresses.Plane#goProxy`) once qits-mirror serves Go modules (qits-3107).

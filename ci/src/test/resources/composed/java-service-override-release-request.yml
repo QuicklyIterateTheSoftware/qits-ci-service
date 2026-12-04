@@ -152,7 +152,7 @@ steps:
         refused=1
       }
       # THE ENVIRONMENT AS GO READS IT: the process env, the user's go env file and GOROOT/go.env.
-      if ! values=$(go env GOFLAGS GOINSECURE GONOSUMDB GOPRIVATE GONOPROXY GOPROXY GOSUMDB); then
+      if ! values=$(go env GOFLAGS GOINSECURE GONOSUMDB GOPRIVATE GONOPROXY GOPROXY GOSUMDB GOWORK); then
         refuse "go env could not be read, so the Go environment cannot be checked"
         values=
       fi
@@ -214,16 +214,47 @@ steps:
           refuse "$name is set ($setting); every module is fetched over TLS and checked"
         fi
       done
-      if [ "$(value 7)" = off ]; then
-        refuse "GOSUMDB=off turns the checksum database off"
+      lower() {
+        printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+      }
+      lower_internal=$(lower "$internal")
+      # GOSUMDB, an allowlist: Go's own database, by name or with its official key, optionally reached
+      # through an https address under the platform (the mirror's pass-through, qits-3107).
+      gosumdb=$(value 7)
+      sumdb_name=${gosumdb%% *}
+      sumdb_url=$(printf '%s' "${gosumdb#"$sumdb_name"}" | sed 's/^[[:space:]]*//')
+      case "$sumdb_name" in
+        '' | sum.golang.org | sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8) ;;
+        *) refuse "GOSUMDB names '$gosumdb'; only sum.golang.org checks the modules here" ;;
+      esac
+      if [ -n "$sumdb_url" ]; then
+        sumdb_host=
+        case "$(lower "$sumdb_url")" in
+          https://*)
+            sumdb_host=$(lower "$sumdb_url")
+            sumdb_host=${sumdb_host#https://}
+            sumdb_host=${sumdb_host%%/*} ;;
+        esac
+        case "$sumdb_host" in
+          *@* | '') sumdb_host= ;;
+        esac
+        case "${sumdb_host%%:*}" in
+          "$lower_internal" | *".$lower_internal") ;;
+          *) refuse "GOSUMDB reaches sum.golang.org through '$sumdb_url'; only an https address under" \
+            "$internal may stand in for it" ;;
+        esac
       fi
+      # GOPROXY, an allowlist: every entry https://, direct or off, whatever its case.
       old_ifs=$IFS
+      set -f
       IFS=',|'
       for proxy in $(value 6); do
-        case "$proxy" in
-          http://*) refuse "GOPROXY names $proxy, which is not TLS" ;;
+        case "$(lower "$proxy")" in
+          '' | direct | off | https://?*) ;;
+          *) refuse "GOPROXY names $proxy; an entry is an https:// address, direct or off" ;;
         esac
       done
+      set +f
       for line in 3:GONOSUMDB 4:GOPRIVATE 5:GONOPROXY; do
         IFS=$old_ifs
         patterns=$(value "${line%%:*}")
@@ -243,6 +274,29 @@ steps:
       # still holding a backslash is one this reader cannot decode, and is refused.
       root=$(pwd -P)
       tab=$(printf '\t')
+      nl='
+      '
+      # GOWORK, as go resolves it from here (it looks upward too): none, off, or a go.work in this
+      # checkout, which the loop below reads like any other.
+      gowork=$(value 8)
+      case "$gowork" in
+        '' | off) ;;
+        *)
+          gowork_dir=$(cd "${gowork%/*}" 2>/dev/null && pwd -P) || gowork_dir=
+          case "$gowork_dir" in
+            "$root" | "$root"/*)
+              gowork_file=.${gowork_dir#"$root"}/${gowork##*/}
+              case "$nl$files$nl" in
+                *"$nl$gowork_file$nl"*)
+                  case "$gowork_file" in
+                    */go.work) ;;
+                    *) refuse "GOWORK names $gowork, which is no go.work file" ;;
+                  esac ;;
+                *) refuse "GOWORK names $gowork, which is no go.work file this check reads" ;;
+              esac ;;
+            *) refuse "GOWORK names $gowork, outside this checkout" ;;
+          esac ;;
+      esac
       modules=0
       for file in $files; do
         modules=$((modules + 1))
@@ -559,7 +613,7 @@ steps:
         refused=1
       }
       # THE ENVIRONMENT AS GO READS IT: the process env, the user's go env file and GOROOT/go.env.
-      if ! values=$(go env GOFLAGS GOINSECURE GONOSUMDB GOPRIVATE GONOPROXY GOPROXY GOSUMDB); then
+      if ! values=$(go env GOFLAGS GOINSECURE GONOSUMDB GOPRIVATE GONOPROXY GOPROXY GOSUMDB GOWORK); then
         refuse "go env could not be read, so the Go environment cannot be checked"
         values=
       fi
@@ -621,16 +675,47 @@ steps:
           refuse "$name is set ($setting); every module is fetched over TLS and checked"
         fi
       done
-      if [ "$(value 7)" = off ]; then
-        refuse "GOSUMDB=off turns the checksum database off"
+      lower() {
+        printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+      }
+      lower_internal=$(lower "$internal")
+      # GOSUMDB, an allowlist: Go's own database, by name or with its official key, optionally reached
+      # through an https address under the platform (the mirror's pass-through, qits-3107).
+      gosumdb=$(value 7)
+      sumdb_name=${gosumdb%% *}
+      sumdb_url=$(printf '%s' "${gosumdb#"$sumdb_name"}" | sed 's/^[[:space:]]*//')
+      case "$sumdb_name" in
+        '' | sum.golang.org | sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8) ;;
+        *) refuse "GOSUMDB names '$gosumdb'; only sum.golang.org checks the modules here" ;;
+      esac
+      if [ -n "$sumdb_url" ]; then
+        sumdb_host=
+        case "$(lower "$sumdb_url")" in
+          https://*)
+            sumdb_host=$(lower "$sumdb_url")
+            sumdb_host=${sumdb_host#https://}
+            sumdb_host=${sumdb_host%%/*} ;;
+        esac
+        case "$sumdb_host" in
+          *@* | '') sumdb_host= ;;
+        esac
+        case "${sumdb_host%%:*}" in
+          "$lower_internal" | *".$lower_internal") ;;
+          *) refuse "GOSUMDB reaches sum.golang.org through '$sumdb_url'; only an https address under" \
+            "$internal may stand in for it" ;;
+        esac
       fi
+      # GOPROXY, an allowlist: every entry https://, direct or off, whatever its case.
       old_ifs=$IFS
+      set -f
       IFS=',|'
       for proxy in $(value 6); do
-        case "$proxy" in
-          http://*) refuse "GOPROXY names $proxy, which is not TLS" ;;
+        case "$(lower "$proxy")" in
+          '' | direct | off | https://?*) ;;
+          *) refuse "GOPROXY names $proxy; an entry is an https:// address, direct or off" ;;
         esac
       done
+      set +f
       for line in 3:GONOSUMDB 4:GOPRIVATE 5:GONOPROXY; do
         IFS=$old_ifs
         patterns=$(value "${line%%:*}")
@@ -650,6 +735,29 @@ steps:
       # still holding a backslash is one this reader cannot decode, and is refused.
       root=$(pwd -P)
       tab=$(printf '\t')
+      nl='
+      '
+      # GOWORK, as go resolves it from here (it looks upward too): none, off, or a go.work in this
+      # checkout, which the loop below reads like any other.
+      gowork=$(value 8)
+      case "$gowork" in
+        '' | off) ;;
+        *)
+          gowork_dir=$(cd "${gowork%/*}" 2>/dev/null && pwd -P) || gowork_dir=
+          case "$gowork_dir" in
+            "$root" | "$root"/*)
+              gowork_file=.${gowork_dir#"$root"}/${gowork##*/}
+              case "$nl$files$nl" in
+                *"$nl$gowork_file$nl"*)
+                  case "$gowork_file" in
+                    */go.work) ;;
+                    *) refuse "GOWORK names $gowork, which is no go.work file" ;;
+                  esac ;;
+                *) refuse "GOWORK names $gowork, which is no go.work file this check reads" ;;
+              esac ;;
+            *) refuse "GOWORK names $gowork, outside this checkout" ;;
+          esac ;;
+      esac
       modules=0
       for file in $files; do
         modules=$((modules + 1))

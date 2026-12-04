@@ -3860,7 +3860,7 @@ public class CiReleaseComposerTest {
                 + " no lockfile is rewritten on this platform\n",
             "qits-ci: GOINSECURE is set (*); every module is fetched over TLS and checked\n",
             "qits-ci: GONOSUMCHECK is set (1); every module is fetched over TLS and checked\n",
-            "qits-ci: GOSUMDB=off turns the checksum database off\n",
+            "qits-ci: GOSUMDB names 'off'; only sum.golang.org checks the modules here\n",
             "qits-ci: GONOSUMDB names github.com/evil; only the platform's own modules"
                 + " (qits.example.org) skip the checksum database\n",
             "qits-ci: GONOPROXY names qits.example.org.evil.com; only the platform's own modules"
@@ -3960,9 +3960,100 @@ public class CiReleaseComposerTest {
     assertTrue(
         output.contains("qits-ci: GOFLAGS carries -insecure, which fetches modules without TLS\n"),
         output);
-    assertTrue(output.contains("qits-ci: GOSUMDB=off turns the checksum database off\n"), output);
     assertTrue(
-        output.contains("qits-ci: GOPROXY names http://proxy.example, which is not TLS\n"), output);
+        output.contains("qits-ci: GOSUMDB names 'off'; only sum.golang.org checks the modules here\n"),
+        output);
+    assertTrue(
+        output.contains(
+            "qits-ci: GOPROXY names http://proxy.example; an entry is an https:// address, direct"
+                + " or off\n"),
+        output);
+  }
+
+  /** Whether the Go check passes {@code tree} with {@code env}; asserts the refusal line when not. */
+  private static void goCheck(Path tree, Map<String, String> env, String refusal) throws Exception {
+    Map.Entry<Integer, String> result = runGoCheck(tree, env);
+    if (refusal == null) {
+      assertEquals(0, result.getKey(), env + "\n" + result.getValue());
+    } else {
+      assertEquals(1, result.getKey(), env + "\n" + result.getValue());
+      assertTrue(result.getValue().contains(refusal), env + "\n" + result.getValue());
+    }
+  }
+
+  @Test
+  public void theGoCheckAllowsOnlyHttpsDirectAndOffInGoproxyInAnyCase(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    for (String bad : List.of("HTTP://proxy.example", "file:///tmp/mods", "proxy.example")) {
+      goCheck(
+          tree,
+          Map.of("GOPROXY", "https://proxy.golang.org," + bad),
+          "qits-ci: GOPROXY names " + bad + "; an entry is an https:// address, direct or off\n");
+    }
+    goCheck(tree, Map.of("GOPROXY", "HTTPS://mirror.qits.example.org/go,DIRECT|off"), null);
+  }
+
+  @Test
+  public void theGoCheckAllowsOnlyGosOwnChecksumDatabaseOptionallyThroughThePlatform(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    String key = "sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8";
+    for (String good :
+        List.of(
+            "sum.golang.org",
+            "sum.golang.org https://mirror.qits.example.org/sumdb/sum.golang.org",
+            key + " https://QITS.example.org")) {
+      goCheck(tree, Map.of("GOSUMDB", good), null);
+    }
+    for (String badName : List.of("off", "sum.evil.example+abc", "sum.golang.org+deadbeef+AAAA")) {
+      goCheck(
+          tree,
+          Map.of("GOSUMDB", badName),
+          "qits-ci: GOSUMDB names '" + badName + "'; only sum.golang.org checks the modules here\n");
+    }
+    for (String badUrl :
+        List.of(
+            "http://mirror.qits.example.org",
+            "https://evil.example/qits.example.org",
+            "https://evilqits.example.org",
+            "https://user@mirror.qits.example.org")) {
+      goCheck(
+          tree,
+          Map.of("GOSUMDB", "sum.golang.org " + badUrl),
+          "qits-ci: GOSUMDB reaches sum.golang.org through '" + badUrl + "'; only an https address"
+              + " under qits.example.org may stand in for it\n");
+    }
+  }
+
+  @Test
+  public void theGoCheckAllowsGoworkOnlyOffOrAGoWorkItReadsInTheCheckout(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    write(tree, "svc/go.work", "go 1.25\n\nuse ..\n");
+    write(work, "elsewhere/go.work", "go 1.25\n");
+    goCheck(tree, Map.of("GOWORK", "off"), null);
+    goCheck(tree, Map.of("GOWORK", tree.resolve("svc/go.work").toString()), null);
+    String elsewhere = work.resolve("elsewhere/go.work").toString();
+    goCheck(
+        tree,
+        Map.of("GOWORK", elsewhere),
+        "qits-ci: GOWORK names " + elsewhere + ", outside this checkout\n");
+    String mod = tree.resolve("go.mod").toString();
+    goCheck(tree, Map.of("GOWORK", mod), "qits-ci: GOWORK names " + mod + ", which is no go.work file\n");
+    // A go.work this check does not read: under vendor/, which it prunes.
+    write(tree, "vendor/go.work", "go 1.25\n");
+    String vendored = tree.resolve("vendor/go.work").toString();
+    goCheck(
+        tree,
+        Map.of("GOWORK", vendored),
+        "qits-ci: GOWORK names " + vendored + ", which is no go.work file this check reads\n");
   }
 
   @Test
