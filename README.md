@@ -709,6 +709,15 @@ with neither origin. A recipe that materialises a submodule after the prelude (j
 runs the same file again. To fix a lockfile it names, regenerate it with the two `npm_config_*`
 variables below set and commit it.
 
+**A Go module builds only from the checkout and from `GOPROXY`** (epic qits-3101). A `go.sum` names
+no host — the go command fetches every module through `GOPROXY` and checks it against `go.sum` —
+so the prelude's `/tmp/qits-go-origins.sh` checks what can get around that: a `replace` or `go.work`
+`use` naming an absolute path or a directory outside the checkout, `GOFLAGS` with `-insecure` or
+`-mod=mod`, `GOINSECURE`, `GOSUMDB=off`, and a `GONOSUMDB`/`GOPRIVATE`/`GONOPROXY` naming anything but
+the platform's own module prefix `qits.$QITS_DOMAIN`. It says nothing in a tree with no `go.mod`.
+The lease sets `GONOSUMDB=qits.<domain>` for every step, and `GOPROXY` in the same place
+(`CiSlotAddresses.Plane#goProxy`) once qits-mirror serves Go modules (qits-3107).
+
 **The `~/.npmrc` form only works for a repository that commits no `.npmrc` of its own.** npm and
 pnpm rank a project `.npmrc` above the user one, so in a repo that commits registry routing (a
 frontend pointing developers at the host-published port), the preamble above is written and then
@@ -1348,7 +1357,7 @@ its steps run as written, so nothing would act on them.
   the key from the recipe a repository's QA is composed from, so a repository's own `release-request:`
   slot or recipe copy without it also keeps the pre-run.
 
-**A `java-service` QA half checks golden-master coverage** (qits-1940). Composed, never declared:
+**A `java-service` or `go-service` QA half checks golden-master coverage** (qits-1940; Go since epic qits-3101). Composed, never declared:
 on the QA slot's last step — the recipe's `build and test`, or the last step of a repository's own
 `release-request:` — after the script exits 0 and after any output check, before the report hook,
 `qits contracts coverage --out /tmp/qits-uncovered-operations.tsv` (plus `--no-golden-masters`
@@ -1366,7 +1375,7 @@ counterpart consumer that is meant to make the same calls — the landing app an
 contracts:
   mirror:
     repository: qits-landing-app        # the counterpart consumer repository (required)
-    framework: pact-jvm                 # THIS repository's pact framework: pact-js or pact-jvm
+    framework: pact-jvm                 # THIS repository's pact framework: pact-go, pact-js or pact-jvm
     excluded:                           # counterpart operations this repository does not make
       qits-system-service: "<reason>"   # a string: the whole provider
       qits-workspaces-service:
@@ -1484,8 +1493,8 @@ reparses the composed text off the row exactly as it reparses a committed file.
 `.config/qits/release-archetypes/<name>.yml` **in the repository the run is for**, read at the same
 revision its `release.yml` was — the fold, or the released tag's commit. Otherwise the recipe
 **packaged into the running qits-ci**: `ci/src/main/resources/release-archetypes/` in this repository
-is built into the `qits-ci-domain` jar, eight recipes today (`app`, `cli`, `daemon`, `java-service`,
-`maven-library`, `npm-library`, `oci`, `spa-frontend`). No other repository is read for a recipe.
+is built into the `qits-ci-domain` jar, ten recipes today (`app`, `cli`, `daemon`, `go-library`,
+`go-service`, `java-service`, `maven-library`, `npm-library`, `oci`, `spa-frontend`). No other repository is read for a recipe.
 (Until qits-583 the recipes lived in the wrapper and were read at its newest released tag.) A recipe is this same document minus `archetype:` — recipes do not chain.
 
 **The defaults are not under `.config/qits/`** (qits-1155). A change there needs a person's
@@ -1502,7 +1511,7 @@ repository could already replace in its own `release.yml`.
 **So a change to a packaged recipe is one commit here and a qits-ci release.** This repository is a
 `java-service`, and for this repository alone the local step reads the packaged set's source file
 (`qits.ci.release-archetypes.source-repository` in `source-project`), so its own release request reads
-`java-service.yml` from its fold and runs the changed recipe before it ships; the other seven are
+`java-service.yml` from its fold and runs the changed recipe before it ships; the other nine are
 covered by `PackagedReleaseArchetypesTest` (on the classpath byte-for-byte, parse, declare a QA
 slot, compose, every script passes a shell syntax check).
 

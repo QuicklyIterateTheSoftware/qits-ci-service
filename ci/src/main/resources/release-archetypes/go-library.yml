@@ -1,0 +1,131 @@
+# go-library — the release cycle of a Go module published to qits-artifacts (epic qits-3101): the
+# `golib` repositories, qits-integrations-golib and qits-eventstream-golib.
+#
+# `release-request:` below is phase one (QA, on ReleaseRequestChanged) and `release:` is phase two
+# (Publish, on SCMRelease). See java-service.yml's header for the full three-phase model.
+#
+# ---------------------------------------------------------------------------------------------
+# WHAT A REPOSITORY DECLARES
+#
+#     # .config/qits/release.yml
+#     archetype: go-library
+#     artifacts:
+#       - { type: go, name: qits-integrations-golib, sbom: .sbom/sbom.json }
+#
+#     # several modules in one tree: one entry per PUBLISHED module, `path:` its directory
+#       - { type: go, name: qits-eventstream-golib/outbox, path: outbox, sbom: outbox/.sbom/sbom.json }
+#
+# - `name:` is the module path BELOW the platform's module prefix: the module
+#   `qits.<QITS_DOMAIN>/qits-integrations-golib` is `name: qits-integrations-golib`. The prefix
+#   holds the platform's domain, so no declaration spells it (owner ruling); the CLI adds it, and
+#   the release step refuses a `go.mod` whose `module` line is not `qits.$QITS_DOMAIN/<name>`.
+# - `path:` is the module's directory, `.` when absent.
+# - `sbom:` is where the release step writes the module's CycloneDX SBOM (`cyclonedx-gomod mod`).
+# - `publish:` is `if-changed` by default, as for maven and npm: the module is uploaded only when
+#   its content or its SBOM's dependency graph changed since the newest published version, and
+#   otherwise the release records `unchanged since <v>` and offers no consumer a bump.
+#
+# Each entry is ONE flow line: the release step reads `name:`, `path:` and `sbom:` with sed.
+#
+# ---------------------------------------------------------------------------------------------
+# WHAT THE PLATFORM ADDS, SO THAT THESE SCRIPTS DO NOT
+#
+# CiReleaseComposer wraps every step: `set -eu`, the lockfile, migration and Go module origin
+# checks, and on a release step the version guard, the tag checkout and the qits CLI on `$PATH`.
+# On the release slot's last step it then PUBLISHES each declared entry:
+#
+#     qits artifacts publish go --name <name> --path <path> --sbom <sbom> --if-changed \
+#       --version "$QITS_VERSION"
+#
+# — the same call it makes for maven and npm. The CLI zips the module, maps the calver
+# `2026.1204.81632` to the Go version `v0.20261204.81632` (owner ruling) and uploads it with the
+# run's credential. THAT COMMAND ARRIVES WITH qits-3109: until the pinned CLI carries it, a
+# go-library release goes red at the publish, after this script succeeded. QA does not depend on
+# it. Then the postlude submits each SBOM and checks it arrived.
+#
+# QA writes the reports java-service's and go-service's QA write, for the report hook:
+# `.qits-reports/go-<module>.xml` (gotestsum JUnit), `.qits-reports/go-cover[-<module>].out`
+# (coverprofile). See go-service.yml's header for the environment (GONOSUMDB, GOPROXY,
+# GOTOOLCHAIN) and where it is set.
+
+release-request:
+
+  - name: build and test
+    timeout-seconds: 1800
+    script: |
+      # CGO ON: pact-go links libpact_ffi, and a library may carry pact helpers.
+      export CGO_ENABLED=1
+      reports="$PWD/.qits-reports"
+      mkdir -p "$reports/pact-verification"
+      export QITS_PACT_VERIFICATION_DIR="$reports/pact-verification"
+
+      modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+        -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+      : "${modules:?this repository has no go.mod, and a Go recipe builds Go modules}"
+
+      # go-service.yml's loop, byte for byte: vet and test every module, keep going after a failure.
+      status=0
+      for dir in $modules; do
+        if [ "$dir" = . ]; then
+          tag=root
+          cover=go-cover.out
+        else
+          tag=$(printf '%s' "${dir#./}" | tr -c 'A-Za-z0-9._-' '-')
+          cover=go-cover-$tag.out
+        fi
+        echo "go vet and go test in $dir"
+        (cd "$dir" && go vet ./...) || status=1
+        (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
+          -coverprofile="$reports/$cover" ./...) || status=1
+      done
+      exit "$status"
+
+release:
+
+  # The SBOM of every declared module. The publish itself is the platform's postlude (above).
+  # `go build ./...` first, so a module that no longer builds at the tag fails here by name rather
+  # than inside the CLI's zip.
+  - name: publish modules
+    timeout-seconds: 1800
+    script: |
+      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+      export CGO_ENABLED=1
+      declared_go=$(sed -e 's/#.*//' .config/qits/release.yml \
+        | grep -E 'type:[[:space:]]*"?go"?[[:space:]]*(,|}|$)' || true)
+      flow=$(printf '%s\n' "$declared_go" \
+        | grep -E '^[[:space:]]*-[[:space:]]*\{[[:space:]]*type:[[:space:]]*go[[:space:]]*,.*\}[[:space:]]*$' || true)
+      count=$(printf '%s' "$declared_go" | grep -c . || true)
+      readable=$(printf '%s' "$flow" | grep -c . || true)
+      if [ "$count" != "$readable" ]; then
+        echo "release.yml declares $count go artifact(s) and only $readable is spelled as one flow line." >&2
+        echo "Spell each as '- { type: go, name: <module>, path: <dir>, sbom: <dir>/.sbom/sbom.json }'." >&2
+        exit 1
+      fi
+      if [ "$count" = 0 ]; then
+        echo "release.yml declares no go artifact, so this go-library release publishes no module"
+        exit 0
+      fi
+      printf '%s\n' "$flow" | while IFS= read -r entry; do
+        [ -n "$entry" ] || continue
+        name=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*name:[[:space:]]*"\{0,1\}\([^",}[:space:]]*\).*/\1/p')
+        path=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*path:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+        module_sbom=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*sbom:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+        path=${path:-.}
+        for value in "$path" "$module_sbom"; do
+          case "$value" in
+            '' | /* | *..* | *[!A-Za-z0-9._/-]*)
+              echo "release.yml's go artifact $name names a path outside this tree: '$value'" >&2
+              exit 1 ;;
+          esac
+        done
+        module=$(sed -n 's/^module[[:space:]]\{1,\}"\{0,1\}\([^"[:space:]]*\).*/\1/p' "$path/go.mod")
+        if [ "$module" != "qits.$qits_domain/$name" ]; then
+          echo "release.yml's go artifact $name is published as qits.$qits_domain/$name, and" \
+            "$path/go.mod names module '$module'" >&2
+          exit 1
+        fi
+        (cd "$path" && go build ./...)
+        mkdir -p "$(dirname "$module_sbom")"
+        cyclonedx-gomod mod -json -output "$module_sbom" "$path"
+        echo "wrote $module_sbom for $module"
+      done

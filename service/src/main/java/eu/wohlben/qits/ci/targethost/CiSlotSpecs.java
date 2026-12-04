@@ -146,6 +146,12 @@ public final class CiSlotSpecs {
     env.put("QITS_DOMAIN", plane.domain());
     env.put("QITS_MAVEN_REPOSITORY_URL", plane.mavenRepositoryUrl());
     env.put("QITS_MAVEN_CENTRAL_URL", plane.mavenCentralUrl());
+    // Go (epic qits-3101): the platform's own modules are in no public checksum database, so go
+    // skips it for them alone; GOPROXY only once the plane answers one (qits-3107).
+    env.put("GONOSUMDB", plane.goModulePrefix());
+    if (plane.goProxy() != null) {
+      env.put("GOPROXY", plane.goProxy());
+    }
     env.put("QITS_IMAGE_REPOSITORY", value(settings.artifactsImageRepository()));
     env.put("QITS_ARTIFACTS_CLI_PACKAGE", value(settings.artifactsCliPackage()).trim());
     env.put("QITS_ARTIFACTS_CLI_VERSION", value(settings.artifactsCliVersion()));

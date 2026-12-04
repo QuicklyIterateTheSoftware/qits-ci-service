@@ -15,11 +15,11 @@ import java.util.TreeSet;
  * the file is with, and which operations its interactions call.
  *
  * <p>A repository names its framework in {@code contracts.mirror.framework}, and {@link #ADAPTERS}
- * is every name this qits-ci reads. Both registered frameworks write pact v4 and carry the
+ * is every name this qits-ci reads. Every registered framework writes pact v4 and carries the
  * operation in the same place — {@code interactions[].comments.references.qits-call.operationId},
- * the reference qits' own recording helpers attach — so both delegate to {@link #readPactV4}; they
- * are two adapters rather than one because the declaration names the framework, not the file
- * format, and the day one of them moves the reference is the day the two readings part.
+ * the reference qits' own recording helpers attach — so all delegate to {@link #readPactV4}; they
+ * are separate adapters rather than one because the declaration names the framework, not the file
+ * format, and the day one of them moves the reference is the day the readings part.
  *
  * <p>Pure: the file's text in, a {@link PactFile} out. It never throws — a file that cannot be
  * read is a {@link PactFile} carrying failures, because the check reports every problem in one
@@ -33,7 +33,8 @@ public interface PactParityAdapter {
           new LinkedHashMap<>(
               Map.of(
                   PactJsParityAdapter.FRAMEWORK, new PactJsParityAdapter(),
-                  PactJvmParityAdapter.FRAMEWORK, new PactJvmParityAdapter())));
+                  PactJvmParityAdapter.FRAMEWORK, new PactJvmParityAdapter(),
+                  PactGoParityAdapter.FRAMEWORK, new PactGoParityAdapter())));
 
   /** The framework name this adapter is registered under. */
   String framework();

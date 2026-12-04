@@ -51,7 +51,7 @@ import org.jboss.logging.Logger;
  * ever executed a changed recipe before it shipped, since the wrapper's own {@code release.yml}
  * names no archetype. Packaged, a recipe moves with a qits-ci release, and qits-ci-service's own
  * release request reads {@code java-service}'s source file at its fold, so that one recipe is exercised
- * by the release that carries it. The other seven are held by {@code
+ * by the release that carries it. The other nine are held by {@code
  * PackagedReleaseArchetypesTest}.
  *
  * <p><b>Shadowing is the design, and it grants nothing a branch could not already do.</b> Any
@@ -106,18 +106,19 @@ public class CiReleaseArchetypes {
   static final String SOURCE_DIR = "ci/src/main/resources/" + PACKAGED_DIR;
 
   /**
-   * The recipes this build <b>must</b> carry — the eight the estate's {@code release.yml} files name.
+   * The recipes this build <b>must</b> carry — the ten the estate's {@code release.yml} files name,
+   * or will name (the two Go recipes, epic qits-3101).
    *
    * <p><b>It is what {@link #requirePackaged} checks at boot and nothing else</b>: never an
    * allow-list for {@link #read}, which resolves any name a repository carries itself and any
    * further recipe a later build packages. {@code PackagedReleaseArchetypesTest} holds it equal to
-   * the {@code *.yml} files in {@link #SOURCE_DIR}, so a ninth file added
+   * the {@code *.yml} files in {@link #SOURCE_DIR}, so an eleventh file added
    * without naming it here, or a name left here after its file went, is a red build.
    */
   static final Set<String> REQUIRED_PACKAGED =
       Set.of(
-          "app", "cli", "daemon", "java-service", "maven-library", "npm-library", "oci",
-          "spa-frontend");
+          "app", "cli", "daemon", "go-library", "go-service", "java-service", "maven-library",
+          "npm-library", "oci", "spa-frontend");
 
   @Inject CiReleaseSlotParser slotParser;
 
@@ -262,7 +263,7 @@ public class CiReleaseArchetypes {
    * because nothing this bean injects is mandatory configuration ({@link #applicationVersion} is
    * {@code Optional}), which is the trap {@link RetiredDaemonKeys} records.
    *
-   * <p>Eight classpath reads and eight parses, no other IO, and not wasted: each success lands in
+   * <p>Ten classpath reads and ten parses, no other IO, and not wasted: each success lands in
    * the cache {@link #packaged} would have filled on first use.
    */
   void onStart(@Observes StartupEvent startup) {

@@ -52,6 +52,7 @@ class CiSlotSpecsTest {
             "QITS_DOMAIN=example.org",
             "QITS_MAVEN_REPOSITORY_URL=https://registry.qits.example.org/artifacts/maven/maven",
             "QITS_MAVEN_CENTRAL_URL=https://mirror.qits.example.org/mirror/maven/central",
+            "GONOSUMDB=qits.example.org",
             "QITS_IMAGE_REPOSITORY=qits",
             "QITS_ARTIFACTS_CLI_PACKAGE=qits-platform-access-cli",
             "QITS_ARTIFACTS_CLI_VERSION=" + PlatformAccessCliBinary.VERSION,

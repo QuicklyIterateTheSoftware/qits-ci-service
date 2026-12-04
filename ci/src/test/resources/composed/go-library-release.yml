@@ -1,0 +1,393 @@
+# Composed by qits-ci from .config/qits/release.yml and ci/src/main/resources/release-archetypes/go-library.yml.
+# Generated: this text is never committed. Edit the slot file or the archetype recipe.
+event: SCMRelease
+when:
+  - repository: { exact: 'qits-eventstream-golib' }
+checkout:
+  branch: version
+  sha: commitSha
+artifacts:
+  - { type: 'go', name: 'qits-eventstream-golib', publish: 'if-changed' }
+  - { type: 'go', name: 'qits-eventstream-golib/outbox', publish: 'if-changed' }
+steps:
+  - name: 'publish modules'
+    timeout-seconds: 1800
+    script: |
+      set -eu
+      # --- platform prelude ---------------------------------------------------------
+      : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so it has no platform address}"
+      qits_caches=
+      for qits_cache in m2 pnpm; do
+        if [ -d "/caches/$qits_cache" ]; then
+          qits_cache_size=$(du -sh "/caches/$qits_cache" 2>/dev/null | cut -f1) || qits_cache_size=
+          qits_cache_size=${qits_cache_size:-unknown}
+        else
+          qits_cache_size=absent
+        fi
+        qits_caches="$qits_caches $qits_cache=$qits_cache_size"
+      done
+      echo "qits-ci: caches$qits_caches" >&2 || true
+      : "${QITS_VERSION:?the triggering release event carried no version}"
+      git fetch "$QITS_CI_REPOSITORY_URL" "refs/tags/$QITS_VERSION:refs/tags/$QITS_VERSION"
+      git checkout --detach "$QITS_VERSION"
+      cat > /tmp/qits-lockfile-origins.sh <<'QITS_LOCKFILE_EOF'
+      # qits-ci: every npm lockfile here resolves from the platform's two registries (qits-731).
+      set -eu
+      : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no lockfile origin can be checked}"
+      registry="https://registry.qits.$QITS_DOMAIN/"
+      mirror="https://mirror.qits.$QITS_DOMAIN/"
+      find . \( -name target -o -name node_modules -o -name .git \) -prune -o -name package-lock.json -print | {
+        refused=0
+        while IFS= read -r lock; do
+          foreign=$(grep -o '"resolved": *"[^"]*"' "$lock" \
+            | sed -e 's/^"resolved": *"//' -e 's/"$//' \
+            | awk -v r="$registry" -v m="$mirror" \
+              'index($0, "://") && index($0, r) != 1 && index($0, m) != 1')
+          if [ -n "$foreign" ]; then
+            count=$(printf '%s\n' "$foreign" | wc -l | tr -d ' ')
+            echo "qits-ci: $lock resolves $count package(s) outside $registry and $mirror:" >&2
+            printf '%s\n' "$foreign" | head -n 5 | sed 's/^/  /' >&2
+            refused=1
+          fi
+        done
+        if [ "$refused" -ne 0 ]; then
+          echo "qits-ci: no lockfile is rewritten on this platform. Regenerate it against the" \
+            "public registries (npm_config_registry=${mirror}npm/npmjs/," \
+            "npm_config_@qits:registry=${registry}artifacts/npm/npm/) and commit it." >&2
+          exit 1
+        fi
+      }
+      QITS_LOCKFILE_EOF
+      sh /tmp/qits-lockfile-origins.sh
+      cat > /tmp/qits-migration-versions.sh <<'QITS_MIGRATION_EOF'
+      # qits-ci: every migration lineage here holds each version once, none behind main's (qits-1669).
+      set -eu
+      pattern='(^|/)(src/main/resources/(.*/)?db/(.*/)?|migrations/)V[0-9]+__[^/]*\.sql$'
+      # One row per migration, `<dir>|<version>|<file>`, the version without its leading zeros so V057
+      # and V57 are the same number, sorted by directory and then numerically by version.
+      rows() {
+        grep -E "$pattern" | sed -E 's#^(.*)/V0*([0-9]+)__[^/]*$#\1|\2|&#' | sort -t '|' -k1,1 -k2,2n
+      }
+      # The highest version $2's rows hold in directory $1, into $top; empty when they hold none.
+      highest() {
+        top=
+        while IFS='|' read -r hd hv hf; do
+          if [ "$hd" = "$1" ]; then top=$hv; fi
+        done <<EOF
+      $2
+      EOF
+      }
+      here=$(find . \( -name target -o -name node_modules -o -name .git \) -prune \
+        -o -type f -name 'V*__*.sql' -print | sed 's#^\./##' | rows)
+      if [ -z "$here" ]; then
+        echo "qits-ci: no migrations here" >&2
+        exit 0
+      fi
+      refused=0
+      lineages=0
+      pd=
+      pv=
+      pf=
+      while IFS='|' read -r d v f; do
+        if [ "$d" != "$pd" ]; then
+          lineages=$((lineages + 1))
+        elif [ "$v" = "$pv" ]; then
+          highest "$d" "$here"
+          echo "qits-ci: $d has more than one migration with version $v: $pf $f" >&2
+          echo "qits-ci: rename one of them to V$((top + 1))__..." >&2
+          refused=1
+        fi
+        pd=$d
+        pv=$v
+        pf=$f
+      done <<EOF
+      $here
+      EOF
+      if [ -n "${QITS_VERSION:-}" ] && git rev-parse --git-dir >/dev/null 2>&1; then
+        git fetch -q "${QITS_CI_REPOSITORY_URL:?this step was told no QITS_CI_REPOSITORY_URL}" \
+          '+refs/heads/main:refs/qits/migration-check-main'
+        main=$(git ls-tree -r --name-only refs/qits/migration-check-main | rows)
+        nl='
+      '
+        while IFS='|' read -r d v f; do
+          case "$nl$main$nl" in
+            *"|$f$nl"*) continue ;;
+          esac
+          highest "$d" "$main"
+          if [ -n "$top" ] && [ "$v" -le "$top" ]; then
+            echo "qits-ci: $f is version $v, but main already has V$top in $d;" \
+              "production would refuse it as out of order" >&2
+            highest "$d" "$here"
+            echo "qits-ci: rename it to V$((top + 1))__..." >&2
+            refused=1
+          fi
+        done <<EOF
+      $here
+      EOF
+      fi
+      if [ "$refused" -ne 0 ]; then
+        exit 1
+      fi
+      echo "qits-ci: migration versions checked ($lineages lineages)" >&2
+      QITS_MIGRATION_EOF
+      sh /tmp/qits-migration-versions.sh
+      cat > /tmp/qits-go-origins.sh <<'QITS_GO_ORIGINS_EOF'
+      # qits-ci: every Go module here builds from what GOPROXY serves, hashes checked (epic qits-3101).
+      set -eu
+      : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no Go module origin can be checked}"
+      internal="qits.$QITS_DOMAIN"
+      files=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \) -prune \
+        -o -type f \( -name go.mod -o -name go.work \) -print | sort)
+      if [ -z "$files" ]; then
+        exit 0
+      fi
+      refused=0
+      case " ${GOFLAGS:-} " in
+        *" -insecure "* | *" -insecure="*)
+          echo "qits-ci: GOFLAGS carries -insecure, which fetches modules without TLS" >&2
+          refused=1 ;;
+      esac
+      case " ${GOFLAGS:-} " in
+        *" -mod=mod "*)
+          echo "qits-ci: GOFLAGS carries -mod=mod, which rewrites go.mod and go.sum during the" \
+            "build; no lockfile is rewritten on this platform" >&2
+          refused=1 ;;
+      esac
+      for name in GOINSECURE GONOSUMCHECK GONOVERIFY; do
+        eval "value=\${$name:-}"
+        if [ -n "$value" ]; then
+          echo "qits-ci: $name is set ($value); every module is fetched over TLS and checked" >&2
+          refused=1
+        fi
+      done
+      if [ "${GOSUMDB:-}" = off ]; then
+        echo "qits-ci: GOSUMDB=off turns the checksum database off" >&2
+        refused=1
+      fi
+      for name in GONOSUMDB GOPRIVATE GONOPROXY; do
+        eval "value=\${$name:-}"
+        old_ifs=$IFS
+        IFS=,
+        for pattern in $value; do
+          case "$pattern" in
+            '' | "$internal" | "$internal/"*) ;;
+            *)
+              echo "qits-ci: $name names $pattern; only the platform's own modules ($internal)" \
+                "skip the checksum database" >&2
+              refused=1 ;;
+          esac
+        done
+        IFS=$old_ifs
+      done
+      root=$(pwd -P)
+      tab=$(printf '\t')
+      modules=0
+      for file in $files; do
+        modules=$((modules + 1))
+        dir=${file%/*}
+        # One row per directory a replace or use names: `<directive><TAB><path>`.
+        rows=$(awk '
+          { sub(/\/\/.*$/, "") }
+          /^[[:space:]]*\)/ { block = ""; next }
+          /^[[:space:]]*(replace|use)[[:space:]]*\(/ {
+            block = $0; sub(/^[[:space:]]*/, "", block); sub(/[[:space:]]*\(.*$/, "", block); next
+          }
+          {
+            line = $0
+            if (block == "") {
+              if ($1 != "replace" && $1 != "use") next
+              kind = $1
+              sub(/^[[:space:]]*[a-z]+[[:space:]]+/, "", line)
+            } else {
+              kind = block
+            }
+            if (kind == "replace") {
+              at = index(line, "=>")
+              if (at == 0) next
+              line = substr(line, at + 2)
+            }
+            sub(/^[[:space:]]+/, "", line)
+            split(line, field, /[[:space:]]+/)
+            target = field[1]
+            gsub(/["`]/, "", target)
+            if (target ~ /^\// || target ~ /^\.\.?(\/|$)/) print kind "\t" target
+          }' "$file")
+        [ -n "$rows" ] || continue
+        while IFS="$tab" read -r kind target; do
+          case "$target" in
+            /*)
+              echo "qits-ci: $file: $kind $target is an absolute path, which builds whatever sits" \
+                "there on the machine" >&2
+              refused=1
+              continue ;;
+          esac
+          resolved=$(cd "$dir" && cd "$target" 2>/dev/null && pwd -P) || resolved=
+          case "$resolved" in
+            "$root" | "$root"/*) ;;
+            '')
+              echo "qits-ci: $file: $kind $target names no directory in this checkout" >&2
+              refused=1 ;;
+            *)
+              echo "qits-ci: $file: $kind $target leaves the checkout ($resolved)" >&2
+              refused=1 ;;
+          esac
+        done <<EOF
+      $rows
+      EOF
+      done
+      if [ "$refused" -ne 0 ]; then
+        echo "qits-ci: a Go build here builds only from this checkout and from GOPROXY, every" \
+          "module checked against go.sum and the checksum database" >&2
+        exit 1
+      fi
+      echo "qits-ci: Go module origins checked ($modules files)" >&2
+      QITS_GO_ORIGINS_EOF
+      sh /tmp/qits-go-origins.sh
+      if [ -n "${QITS_ARTIFACTS_CLI_PACKAGE:-}" ]; then
+        : "${QITS_ARTIFACTS_CLI_VERSION:?the qits CLI package is configured but no version was injected; the qits-ci that launched this step predates the CLI pin}"
+        mkdir -p /tmp/qits-bin
+        set --
+        if [ -n "${QITS_TOKEN:-}" ]; then
+          set -- --header "Authorization: Bearer $QITS_TOKEN"
+        fi
+        qits_cli_cache=
+        qits_cli_part=
+        qits_cli_out=/tmp/qits-bin/qits
+        if [ -d /caches/ci-daemon ] && [ -w /caches/ci-daemon ]; then
+          case "$QITS_ARTIFACTS_CLI_VERSION" in
+            .*|*[!A-Za-z0-9._-]*) ;;
+            *) qits_cli_cache="/caches/ci-daemon/qits-cli-$QITS_ARTIFACTS_CLI_VERSION" ;;
+          esac
+          find /caches/ci-daemon -maxdepth 1 -name 'qits-cli-*' -mtime +14 -delete 2>/dev/null || true
+        fi
+        if [ -n "$qits_cli_cache" ] && [ -s "$qits_cli_cache" ]; then
+          touch "$qits_cli_cache" 2>/dev/null || true
+          if cp "$qits_cli_cache" /tmp/qits-bin/qits 2>/dev/null; then
+            echo "qits-ci: using cached qits CLI $QITS_ARTIFACTS_CLI_PACKAGE $QITS_ARTIFACTS_CLI_VERSION" >&2
+            qits_cli_out=
+          fi
+        fi
+        if [ -n "$qits_cli_out" ] && [ -n "$qits_cli_cache" ]; then
+          qits_cli_part=$(mktemp "$qits_cli_cache.part.XXXXXX" 2>/dev/null) || qits_cli_part=
+          if [ -n "$qits_cli_part" ]; then
+            qits_cli_out=$qits_cli_part
+          fi
+        fi
+        qits_cli_attempt=1
+        while [ -n "$qits_cli_out" ]; do
+          if command -v curl > /dev/null 2>&1; then
+            if curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 "$@" -o "$qits_cli_out" "https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$QITS_ARTIFACTS_CLI_PACKAGE/$QITS_ARTIFACTS_CLI_VERSION"; then
+              break
+            fi
+          elif command -v wget > /dev/null 2>&1; then
+            if wget -q -T 20 "$@" -O "$qits_cli_out" "https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$QITS_ARTIFACTS_CLI_PACKAGE/$QITS_ARTIFACTS_CLI_VERSION"; then
+              break
+            fi
+          else
+            echo 'qits-ci: the image for this step (qits/build-images/ci-slot) has neither curl nor wget, so the qits CLI cannot be fetched into it — add one to the image, or take the qits calls out of this step' >&2
+            exit 1
+          fi
+          if [ -n "$qits_cli_part" ]; then
+            rm -f "$qits_cli_part" 2>/dev/null || true
+            qits_cli_part=
+            qits_cli_out=/tmp/qits-bin/qits
+          fi
+          if [ "$qits_cli_attempt" -ge 5 ]; then
+            echo "qits-ci: could not fetch $QITS_ARTIFACTS_CLI_PACKAGE $QITS_ARTIFACTS_CLI_VERSION" >&2
+            exit 1
+          fi
+          echo "qits-ci: could not fetch the qits CLI (attempt $qits_cli_attempt), retrying" >&2
+          qits_cli_attempt=$((qits_cli_attempt + 1))
+          sleep 3
+        done
+        if [ -n "$qits_cli_part" ]; then
+          if mv -f "$qits_cli_part" "$qits_cli_cache" 2>/dev/null; then
+            qits_cli_part=$qits_cli_cache
+          fi
+          qits_cli_copied=
+          if cp "$qits_cli_part" /tmp/qits-bin/qits 2>/dev/null; then
+            qits_cli_copied=1
+          fi
+          if [ "$qits_cli_part" != "$qits_cli_cache" ]; then
+            rm -f "$qits_cli_part" 2>/dev/null || true
+          fi
+          if [ -z "$qits_cli_copied" ]; then
+            echo "qits-ci: could not fetch $QITS_ARTIFACTS_CLI_PACKAGE $QITS_ARTIFACTS_CLI_VERSION" >&2
+            exit 1
+          fi
+        fi
+        chmod +x /tmp/qits-bin/qits
+        ln -sf /tmp/qits-bin/qits /tmp/qits-bin/qits-publish
+        echo "qits-ci: fetched $QITS_ARTIFACTS_CLI_PACKAGE $QITS_ARTIFACTS_CLI_VERSION" >&2
+        PATH="/tmp/qits-bin:$PATH"
+        export PATH
+      fi
+      # --- the declared step, run as data -------------------------------------------
+      cat > /tmp/qits-slot.sh <<'QITS_SLOT_EOF'
+      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+      export CGO_ENABLED=1
+      declared_go=$(sed -e 's/#.*//' .config/qits/release.yml \
+        | grep -E 'type:[[:space:]]*"?go"?[[:space:]]*(,|}|$)' || true)
+      flow=$(printf '%s\n' "$declared_go" \
+        | grep -E '^[[:space:]]*-[[:space:]]*\{[[:space:]]*type:[[:space:]]*go[[:space:]]*,.*\}[[:space:]]*$' || true)
+      count=$(printf '%s' "$declared_go" | grep -c . || true)
+      readable=$(printf '%s' "$flow" | grep -c . || true)
+      if [ "$count" != "$readable" ]; then
+        echo "release.yml declares $count go artifact(s) and only $readable is spelled as one flow line." >&2
+        echo "Spell each as '- { type: go, name: <module>, path: <dir>, sbom: <dir>/.sbom/sbom.json }'." >&2
+        exit 1
+      fi
+      if [ "$count" = 0 ]; then
+        echo "release.yml declares no go artifact, so this go-library release publishes no module"
+        exit 0
+      fi
+      printf '%s\n' "$flow" | while IFS= read -r entry; do
+        [ -n "$entry" ] || continue
+        name=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*name:[[:space:]]*"\{0,1\}\([^",}[:space:]]*\).*/\1/p')
+        path=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*path:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+        module_sbom=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*sbom:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+        path=${path:-.}
+        for value in "$path" "$module_sbom"; do
+          case "$value" in
+            '' | /* | *..* | *[!A-Za-z0-9._/-]*)
+              echo "release.yml's go artifact $name names a path outside this tree: '$value'" >&2
+              exit 1 ;;
+          esac
+        done
+        module=$(sed -n 's/^module[[:space:]]\{1,\}"\{0,1\}\([^"[:space:]]*\).*/\1/p' "$path/go.mod")
+        if [ "$module" != "qits.$qits_domain/$name" ]; then
+          echo "release.yml's go artifact $name is published as qits.$qits_domain/$name, and" \
+            "$path/go.mod names module '$module'" >&2
+          exit 1
+        fi
+        (cd "$path" && go build ./...)
+        mkdir -p "$(dirname "$module_sbom")"
+        cyclonedx-gomod mod -json -output "$module_sbom" "$path"
+        echo "wrote $module_sbom for $module"
+      done
+      QITS_SLOT_EOF
+      if command -v bash > /dev/null 2>&1; then
+        bash -eu /tmp/qits-slot.sh
+      else
+        sh -eu /tmp/qits-slot.sh
+      fi
+      # --- platform postlude --------------------------------------------------------
+      : "${QITS_ARTIFACTS_CLI_PACKAGE:?this release publishes or submits an SBOM, and the qits CLI is not configured on this deployment}"
+      qits_published_0=$(qits artifacts publish go --name 'qits-eventstream-golib' --path '.' --sbom '.sbom/sbom.json' --if-changed --version "$QITS_VERSION")
+      echo "$qits_published_0"
+      qits_published_1=$(qits artifacts publish go --name 'qits-eventstream-golib/outbox' --path 'outbox' --sbom 'outbox/.sbom/sbom.json' --if-changed --version "$QITS_VERSION")
+      echo "$qits_published_1"
+      command -v qits > /dev/null 2>&1 || { echo "qits-ci: the changelog cannot be published: this release step has no qits CLI (QITS_ARTIFACTS_CLI_PACKAGE unset or the fetch was skipped)" >&2; exit 1; }
+      qits artifacts publish changelog --version "$QITS_VERSION" --meta git.commit.hash="$QITS_CI_SHA" --meta git.repository.name="$QITS_CI_REPO_NAME"
+      case "$qits_published_0" in published\ *) qits artifacts publish sbom submit --type 'go' --name 'qits-eventstream-golib' --version "$QITS_VERSION" --file '.sbom/sbom.json' ;; esac
+      case "$qits_published_1" in published\ *) qits artifacts publish sbom submit --type 'go' --name 'qits-eventstream-golib/outbox' --version "$QITS_VERSION" --file 'outbox/.sbom/sbom.json' ;; esac
+      case "$qits_published_0" in published\ *)
+        qits artifacts publish exists sbom 'go/qits-eventstream-golib' "$QITS_VERSION" \
+          || { echo '.config/qits/release.yml declares sbom: .sbom/sbom.json for go qits-eventstream-golib, and no release step produced it' >&2; exit 1; }
+        ;;
+      esac
+      case "$qits_published_1" in published\ *)
+        qits artifacts publish exists sbom 'go/qits-eventstream-golib/outbox' "$QITS_VERSION" \
+          || { echo '.config/qits/release.yml declares sbom: outbox/.sbom/sbom.json for go qits-eventstream-golib/outbox, and no release step produced it' >&2; exit 1; }
+        ;;
+      esac

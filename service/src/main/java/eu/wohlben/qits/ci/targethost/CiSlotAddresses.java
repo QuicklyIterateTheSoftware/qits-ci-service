@@ -119,6 +119,23 @@ public class CiSlotAddresses {
     }
 
     /**
+     * The platform's Go module prefix host, {@code qits.<d>} (owner ruling, epic qits-3101): every
+     * internal module path starts {@code qits.<d>/}. Derived from the domain, never configured.
+     */
+    public String goModulePrefix() {
+      return PLATFORM_PROJECT + "." + domain;
+    }
+
+    /**
+     * The {@code GOPROXY} a step builds Go with, or null for Go's own default. <b>The one place it
+     * is set</b>: null until qits-mirror proxies proxy.golang.org (qits-3107), which then answers
+     * {@code <artifacts go>,<mirror go>,off} here and nowhere else.
+     */
+    public String goProxy() {
+      return null;
+    }
+
+    /**
      * The hosts a lease's registry login names: the registry and the mirror. The docker client and
      * buildctl pick a login by registry hostname, and a build pulls from the mirror and pushes to the
      * registry.

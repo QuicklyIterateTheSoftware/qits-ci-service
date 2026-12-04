@@ -82,7 +82,7 @@ public record CiReleaseSlots(
       List<String> link,
       List<String> include) {
 
-    /** The directory a {@code maven} or {@code npm} entry names when it says nothing. */
+    /** The directory a {@code maven}, {@code npm} or {@code go} entry names when it says nothing. */
     public static final String DEFAULT_PATH = ".";
 
     /** The docs scope whose entries may name an OpenAPI file the platform publishes. */
@@ -108,9 +108,9 @@ public record CiReleaseSlots(
       this(artifact, sbomPath, defaultPath(artifact.type()), List.of(), List.of());
     }
 
-    /** Whether the platform uploads this entry itself: every {@code maven} and {@code npm} one. */
+    /** Whether the platform uploads this entry itself: every {@code maven}, {@code npm} and {@code go} one. */
     public boolean uploaded() {
-      return artifact.type() == CiArtifact.Type.MAVEN || artifact.type() == CiArtifact.Type.NPM;
+      return artifact.type().uploaded();
     }
 
     /** Whether this is an {@code @apidocs} docs entry naming the OpenAPI file the platform publishes. */
@@ -127,9 +127,9 @@ public record CiReleaseSlots(
           && artifact.name().startsWith(SOURCEMAPS_SCOPE);
     }
 
-    /** {@link #DEFAULT_PATH} for the two types the platform uploads, {@code ""} for the rest. */
+    /** {@link #DEFAULT_PATH} for the types the platform uploads, {@code ""} for the rest. */
     public static String defaultPath(CiArtifact.Type type) {
-      return type == CiArtifact.Type.MAVEN || type == CiArtifact.Type.NPM ? DEFAULT_PATH : "";
+      return type.uploaded() ? DEFAULT_PATH : "";
     }
 
     public boolean hasSbom() {

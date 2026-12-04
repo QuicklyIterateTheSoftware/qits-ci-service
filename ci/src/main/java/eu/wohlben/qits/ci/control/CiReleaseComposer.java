@@ -276,7 +276,8 @@ import java.util.Set;
  * export, and the check says so as before.
  *
  * <p><b>Per archetype, not per repository.</b> It is composed for a repository whose {@code
- * release.yml} names {@value #COVERAGE_ARCHETYPE} and for no other, and there is no key to turn it
+ * release.yml} names one of {@link #COVERAGE_ARCHETYPES} — {@code java-service} and, since epic
+ * qits-3101, {@code go-service} — and for no other, and there is no key to turn it
  * off. A repository that replaces the QA slot keeps it: the check goes on the slot's LAST step
  * whichever document the slot came from, because the verify is last in every one of them (a failing
  * step skips everything after it), and it implies the CLI on that step the way a kind file's {@code
@@ -483,6 +484,16 @@ public final class CiReleaseComposer {
   static final String MIGRATION_CHECK_DELIMITER = "QITS_MIGRATION_EOF";
 
   /**
+   * Where every composed step's prelude writes the Go module origin check before running it — see
+   * {@link #goModuleOriginCheck()}. A file for the same reason as {@link #LOCKFILE_CHECK}: the Go
+   * recipes run it again after they set their own environment.
+   */
+  public static final String GO_MODULE_CHECK = "/tmp/qits-go-origins.sh";
+
+  /** The quoted heredoc delimiter the Go module origin check is written through. */
+  static final String GO_MODULE_CHECK_DELIMITER = "QITS_GO_ORIGINS_EOF";
+
+  /**
    * The kinds a QA step's {@code check-outputs:} may name, each with the paths its output lives
    * under: the {@code git status} pathspecs the check reads. They are the paths qits-maintenance
    * commits for the same kind, so "changed here" means "the regeneration would commit something".
@@ -518,11 +529,12 @@ public final class CiReleaseComposer {
   static final String STALE_OUTPUTS_FILE = "/tmp/qits-stale-outputs.tsv";
 
   /**
-   * The release archetype whose QA carries the golden-master coverage check (qits-1940): the recipe
-   * a {@code release.yml} names in {@code archetype:}, never the repository's {@code kind} — the
-   * two vocabularies are not mapped onto each other (qits-1834).
+   * The release archetypes whose QA carries the golden-master coverage check (qits-1940): the
+   * recipe a {@code release.yml} names in {@code archetype:}, never the repository's {@code kind} —
+   * the two vocabularies are not mapped onto each other (qits-1834). The services: {@code
+   * java-service}, and {@code go-service} since epic qits-3101.
    */
-  static final String COVERAGE_ARCHETYPE = "java-service";
+  static final Set<String> COVERAGE_ARCHETYPES = Set.of("java-service", "go-service");
 
   /**
    * The qits-ci property the coverage check's mode is read from, by the caller that composes:
@@ -819,7 +831,7 @@ public final class CiReleaseComposer {
 
   /**
    * The coverage check {@code slots} owes, or null when it owes none: only a repository naming the
-   * {@value #COVERAGE_ARCHETYPE} recipe, whether the QA slot is the recipe's or its own.
+   * {@link #COVERAGE_ARCHETYPES} recipe, whether the QA slot is the recipe's or its own.
    *
    * <p>{@code --no-golden-masters} when the repository's {@code contracts:} declares no golden
    * masters (or there is no section at all): every operation is then uncovered, which is the honest
@@ -831,7 +843,7 @@ public final class CiReleaseComposer {
    * the bare command.
    */
   private static Coverage coverage(CiReleaseSlots slots, CiContracts contracts, boolean gate) {
-    if (!COVERAGE_ARCHETYPE.equals(slots.archetype())) {
+    if (slots.archetype() == null || !COVERAGE_ARCHETYPES.contains(slots.archetype())) {
       return null;
     }
     CiContracts.Source goldenMasters = contracts == null ? null : contracts.goldenMasters();
@@ -1148,6 +1160,17 @@ public final class CiReleaseComposer {
     out.append(migrationVersionCheck());
     out.append(MIGRATION_CHECK_DELIMITER).append('\n');
     out.append("sh ").append(MIGRATION_CHECK).append('\n');
+    // THE GO MODULES, checked before the declared script can build one (epic qits-3101): no go.mod
+    // or go.work builds from a directory outside the checkout, and nothing in the environment turns
+    // off the checksum database or TLS. Silent in a tree with no Go module.
+    out.append("cat > ")
+        .append(GO_MODULE_CHECK)
+        .append(" <<'")
+        .append(GO_MODULE_CHECK_DELIMITER)
+        .append("'\n");
+    out.append(goModuleOriginCheck());
+    out.append(GO_MODULE_CHECK_DELIMITER).append('\n');
+    out.append("sh ").append(GO_MODULE_CHECK).append('\n');
     if (releasePhase) {
       // The qits CLI (qits, which also answers to qits-publish), fetched AT THE VERSION qits-ci
       // PINS and put on PATH for the whole release phase.
@@ -2320,8 +2343,9 @@ public final class CiReleaseComposer {
   /**
    * <b>The migration version check</b> (qits-1669): a POSIX {@code sh} script over every Flyway
    * migration in the tree — a regular file {@code V<digits>__*.sql} under a {@code
-   * src/main/resources/} with a {@code db/} directory somewhere below it, {@code target}, {@code
-   * node_modules} and {@code .git} pruned. Each directory is a lineage of its own, so two services'
+   * src/main/resources/} with a {@code db/} directory somewhere below it, or (a Go repository, epic
+   * qits-3101: the golib migrator reads Flyway's naming) directly in a directory named {@code
+   * migrations}, {@code target}, {@code node_modules} and {@code .git} pruned. Each directory is a lineage of its own, so two services'
    * {@code V5} are no collision. Versions compare as numbers: {@code V057} is {@code V57}.
    *
    * <p><b>Duplicates, always.</b> Two files with one version in one directory fail, naming both and
@@ -2343,7 +2367,7 @@ public final class CiReleaseComposer {
     return """
         # qits-ci: every migration lineage here holds each version once, none behind main's (qits-1669).
         set -eu
-        pattern='(^|/)src/main/resources/(.*/)?db/(.*/)?V[0-9]+__[^/]*\\.sql$'
+        pattern='(^|/)(src/main/resources/(.*/)?db/(.*/)?|migrations/)V[0-9]+__[^/]*\\.sql$'
         # One row per migration, `<dir>|<version>|<file>`, the version without its leading zeros so V057
         # and V57 are the same number, sorted by directory and then numerically by version.
         rows() {
@@ -2410,6 +2434,153 @@ public final class CiReleaseComposer {
           exit 1
         fi
         echo "qits-ci: migration versions checked ($lineages lineages)" >&2
+        """;
+  }
+
+  /**
+   * <b>The Go module origin check</b> (epic qits-3101): a POSIX {@code sh} script that fails when a
+   * Go build here could take code the platform does not serve or cannot verify.
+   *
+   * <p><b>Why it does not read go.sum for hosts.</b> npm's lockfile is an address list, so {@link
+   * #lockfileOriginCheck()} reads it for hosts. A {@code go.sum} is not: it holds module paths and
+   * hashes, and the go command fetches every module through {@code GOPROXY} whatever host its path
+   * names. So the origin is {@code GOPROXY}'s, which the step's environment sets in one place (the
+   * lease env, qits-3107 sets the mirror there), and the hashes are what keep a proxy honest. What
+   * can still take code from elsewhere, or skip the hashes, is refused:
+   *
+   * <ul>
+   *   <li>a {@code replace} (in a {@code go.mod} or {@code go.work}) or a {@code use} (in a {@code
+   *       go.work}) naming a directory: an absolute path always — it builds whatever sits at that
+   *       path on the machine — and a relative one that leaves the checkout or names no directory
+   *       in it, symlinks resolved. A {@code replace} by another module version is fine: it is
+   *       fetched and checked like any other;
+   *   <li>{@code GOFLAGS} with {@code -insecure} (no TLS) or {@code -mod=mod} (the build rewrites
+   *       go.mod and go.sum — no lockfile is rewritten on this platform);
+   *   <li>{@code GOINSECURE}, {@code GONOSUMCHECK} or {@code GONOVERIFY} set, or {@code GOSUMDB=off};
+   *   <li>{@code GONOSUMDB}, {@code GOPRIVATE} or {@code GONOPROXY} naming anything but the
+   *       platform's own module prefix, {@code qits.$QITS_DOMAIN}: those modules are published to
+   *       qits-artifacts and are in no public checksum database; every other module is.
+   * </ul>
+   *
+   * <p>A missing go.sum entry needs no check here: the go command refuses it under its default
+   * {@code -mod=readonly}. {@code vendor}, {@code target}, {@code node_modules} and {@code .git}
+   * are pruned. Clean, it prints one line when it read a Go module and nothing when there is none,
+   * so a step of another language sees no line about Go. The tool floor is {@link
+   * #lockfileOriginCheck()}'s.
+   *
+   * <p>Package-private for {@code CiReleaseComposerTest}, which runs it under {@code sh}.
+   */
+  static String goModuleOriginCheck() {
+    return """
+        # qits-ci: every Go module here builds from what GOPROXY serves, hashes checked (epic qits-3101).
+        set -eu
+        : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no Go module origin can be checked}"
+        internal="qits.$QITS_DOMAIN"
+        files=$(find . \\( -name .git -o -name node_modules -o -name target -o -name vendor \\) -prune \\
+          -o -type f \\( -name go.mod -o -name go.work \\) -print | sort)
+        if [ -z "$files" ]; then
+          exit 0
+        fi
+        refused=0
+        case " ${GOFLAGS:-} " in
+          *" -insecure "* | *" -insecure="*)
+            echo "qits-ci: GOFLAGS carries -insecure, which fetches modules without TLS" >&2
+            refused=1 ;;
+        esac
+        case " ${GOFLAGS:-} " in
+          *" -mod=mod "*)
+            echo "qits-ci: GOFLAGS carries -mod=mod, which rewrites go.mod and go.sum during the" \\
+              "build; no lockfile is rewritten on this platform" >&2
+            refused=1 ;;
+        esac
+        for name in GOINSECURE GONOSUMCHECK GONOVERIFY; do
+          eval "value=\\${$name:-}"
+          if [ -n "$value" ]; then
+            echo "qits-ci: $name is set ($value); every module is fetched over TLS and checked" >&2
+            refused=1
+          fi
+        done
+        if [ "${GOSUMDB:-}" = off ]; then
+          echo "qits-ci: GOSUMDB=off turns the checksum database off" >&2
+          refused=1
+        fi
+        for name in GONOSUMDB GOPRIVATE GONOPROXY; do
+          eval "value=\\${$name:-}"
+          old_ifs=$IFS
+          IFS=,
+          for pattern in $value; do
+            case "$pattern" in
+              '' | "$internal" | "$internal/"*) ;;
+              *)
+                echo "qits-ci: $name names $pattern; only the platform's own modules ($internal)" \\
+                  "skip the checksum database" >&2
+                refused=1 ;;
+            esac
+          done
+          IFS=$old_ifs
+        done
+        root=$(pwd -P)
+        tab=$(printf '\\t')
+        modules=0
+        for file in $files; do
+          modules=$((modules + 1))
+          dir=${file%/*}
+          # One row per directory a replace or use names: `<directive><TAB><path>`.
+          rows=$(awk '
+            { sub(/\\/\\/.*$/, "") }
+            /^[[:space:]]*\\)/ { block = ""; next }
+            /^[[:space:]]*(replace|use)[[:space:]]*\\(/ {
+              block = $0; sub(/^[[:space:]]*/, "", block); sub(/[[:space:]]*\\(.*$/, "", block); next
+            }
+            {
+              line = $0
+              if (block == "") {
+                if ($1 != "replace" && $1 != "use") next
+                kind = $1
+                sub(/^[[:space:]]*[a-z]+[[:space:]]+/, "", line)
+              } else {
+                kind = block
+              }
+              if (kind == "replace") {
+                at = index(line, "=>")
+                if (at == 0) next
+                line = substr(line, at + 2)
+              }
+              sub(/^[[:space:]]+/, "", line)
+              split(line, field, /[[:space:]]+/)
+              target = field[1]
+              gsub(/["`]/, "", target)
+              if (target ~ /^\\// || target ~ /^\\.\\.?(\\/|$)/) print kind "\\t" target
+            }' "$file")
+          [ -n "$rows" ] || continue
+          while IFS="$tab" read -r kind target; do
+            case "$target" in
+              /*)
+                echo "qits-ci: $file: $kind $target is an absolute path, which builds whatever sits" \\
+                  "there on the machine" >&2
+                refused=1
+                continue ;;
+            esac
+            resolved=$(cd "$dir" && cd "$target" 2>/dev/null && pwd -P) || resolved=
+            case "$resolved" in
+              "$root" | "$root"/*) ;;
+              '')
+                echo "qits-ci: $file: $kind $target names no directory in this checkout" >&2
+                refused=1 ;;
+              *)
+                echo "qits-ci: $file: $kind $target leaves the checkout ($resolved)" >&2
+                refused=1 ;;
+            esac
+          done <<EOF
+        $rows
+        EOF
+        done
+        if [ "$refused" -ne 0 ]; then
+          echo "qits-ci: a Go build here builds only from this checkout and from GOPROXY, every" \\
+            "module checked against go.sum and the checksum database" >&2
+          exit 1
+        fi
+        echo "qits-ci: Go module origins checked ($modules files)" >&2
         """;
   }
 
