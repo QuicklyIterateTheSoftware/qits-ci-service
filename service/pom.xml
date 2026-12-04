@@ -344,18 +344,6 @@
         </dependency>
         <dependency>
             <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-docs-frontend-pacts-qits-ci-service</artifactId>
-            <version>${qits.docs-frontend-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-githost-frontend-pacts-qits-ci-service</artifactId>
-            <version>${qits.githost-frontend-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
             <artifactId>qits-artifacts-frontend-pacts-qits-ci-service</artifactId>
             <version>${qits.artifacts-frontend-pacts-qits-ci-service.version}</version>
             <scope>test</scope>

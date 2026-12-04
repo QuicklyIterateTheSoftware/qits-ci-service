@@ -178,8 +178,6 @@
              jar per frontend, `pacts/<frontend>_qits-ui-components-jslib_qits-ci-service.json`,
              bumped like the rows above when the frontend releases a changed pact. -->
         <qits.projects-frontend-pacts-qits-ci-service.version>2026.1202.223258</qits.projects-frontend-pacts-qits-ci-service.version>
-        <qits.docs-frontend-pacts-qits-ci-service.version>2026.1202.222510</qits.docs-frontend-pacts-qits-ci-service.version>
-        <qits.githost-frontend-pacts-qits-ci-service.version>2026.1202.142318</qits.githost-frontend-pacts-qits-ci-service.version>
         <qits.artifacts-frontend-pacts-qits-ci-service.version>2026.1202.221900</qits.artifacts-frontend-pacts-qits-ci-service.version>
         <qits.ci-frontend-pacts-qits-ci-service.version>2026.1202.222132</qits.ci-frontend-pacts-qits-ci-service.version>
         <qits.deployments-frontend-pacts-qits-ci-service.version>2026.1202.222020</qits.deployments-frontend-pacts-qits-ci-service.version>
