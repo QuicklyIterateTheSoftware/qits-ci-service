@@ -390,7 +390,9 @@ public class CiSlotSettings {
         # And Go's (qits-3107): GOPROXY names the registry and the mirror, and both are gated. Go
         # asks $GOAUTH's command for request headers (go help goauth, Go 1.24 on); this one answers
         # those two hosts with the run's bearer, read from the environment when go asks, so the
-        # token is written to no file.
+        # token is written to no file. GOAUTH is the script's path alone: go runs the first word
+        # as a program, with no shell, so "command <path>" looks for a program named `command`,
+        # which Debian does not have; go then sends no header, and every fetch gets 401.
         if [ -n "$QITS_DOMAIN" ]; then
           cat > /tmp/qits-goauth <<'EOF'
       #!/bin/sh
@@ -401,7 +403,7 @@ public class CiSlotSettings {
         "$QITS_DOMAIN" "$QITS_DOMAIN" "$QITS_TOKEN"
       EOF
           chmod 0700 /tmp/qits-goauth
-          GOAUTH="command /tmp/qits-goauth"
+          GOAUTH=/tmp/qits-goauth
           export GOAUTH
         fi
       fi
@@ -532,7 +534,11 @@ public class CiSlotSettings {
    */
   static final String DEPLOY_SETTINGS_FILE = "/tmp/qits-deploy-settings.xml";
 
-  /** The command {@code GOAUTH} names, written by BOOTSTRAP when the step holds a token (qits-3107). */
+  /**
+   * The command {@code GOAUTH} names, written by BOOTSTRAP when the step holds a token (qits-3107).
+   * {@code GOAUTH} is this path and nothing else: go runs its first word as a program, with no
+   * shell between, so a {@code command} prefix fails where no {@code command} binary exists.
+   */
   static final String GO_AUTH_COMMAND = "/tmp/qits-goauth";
 
   /**

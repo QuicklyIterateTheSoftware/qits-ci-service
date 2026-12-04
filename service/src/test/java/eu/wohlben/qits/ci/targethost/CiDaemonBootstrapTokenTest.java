@@ -180,14 +180,16 @@ public class CiDaemonBootstrapTokenTest {
             + "\n",
         Files.readString(work.resolve("home").resolve(".npmrc")));
 
-    // 5. Go: GOAUTH names a 0700 command that answers both GOPROXY hosts with the bearer.
-    assertEquals(
-        "command " + path(CiSlotSettings.GO_AUTH_COMMAND) + "\n",
-        Files.readString(work.resolve("inherited-goauth")));
+    // 5. Go: GOAUTH names a 0700 command that answers both GOPROXY hosts with the bearer. Run as
+    // go runs it: GOAUTH split into words, the first exec'd as a program with no shell between.
+    // "command <path>" passed only where a `command` binary exists (Fedora), never on the Debian
+    // ci-slot, where go sent no header and every module fetch was 401.
+    String goAuthValue = Files.readString(work.resolve("inherited-goauth")).strip();
+    assertEquals(path(CiSlotSettings.GO_AUTH_COMMAND).toString(), goAuthValue);
+    List<String> goAuthWords = List.of(goAuthValue.split("\\s+"));
+    assertTrue(Path.of(goAuthWords.get(0)).isAbsolute(), goAuthValue);
     assertEquals("rwx------", posixMode(path(CiSlotSettings.GO_AUTH_COMMAND)));
-    Process goAuth =
-        stripped(new ProcessBuilder(path(CiSlotSettings.GO_AUTH_COMMAND).toString()), composed)
-            .start();
+    Process goAuth = stripped(new ProcessBuilder(goAuthWords), composed).start();
     goAuth.getOutputStream().close();
     String headers = new String(goAuth.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
     assertTrue(goAuth.waitFor(30, TimeUnit.SECONDS));
