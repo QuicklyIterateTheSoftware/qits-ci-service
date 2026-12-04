@@ -260,7 +260,9 @@ steps:
         --local context=. --local dockerfile=docker \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
         --opt build-arg:GOPROXY="${GOPROXY:-}" \
-        --opt build-arg:GONOSUMDB="${GONOSUMDB:-}"
+        --opt build-arg:GONOSUMDB="${GONOSUMDB:-}" \
+        --secret id=qits-client-id,src=/tmp/qits-client-id \
+        --secret id=qits-client-secret,src=/tmp/qits-client-secret
       QITS_SLOT_EOF
       set +e
       if command -v bash > /dev/null 2>&1; then

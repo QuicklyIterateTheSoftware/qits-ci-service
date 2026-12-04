@@ -40,6 +40,12 @@ public class CiSlotAddresses {
   static final String MAVEN_REPOSITORY_PATH = "/artifacts/maven/maven";
   static final String MAVEN_CENTRAL_PATH = "/mirror/maven/central";
 
+  /** qits-artifacts' hosted Go modules (qits-3108), under the registry's public name. */
+  static final String GO_HOSTED_PATH = "/artifacts/go/go";
+
+  /** qits-mirror's cache of proxy.golang.org (qits-3107), under the mirror's public name. */
+  static final String GO_CACHE_PATH = "/mirror/go/golang";
+
   @ConfigProperty(name = "qits.ci.domain")
   Optional<String> domain;
 
@@ -83,7 +89,7 @@ public class CiSlotAddresses {
       return ARTIFACTS_HOST + "." + PLATFORM_PROJECT + "." + domain;
     }
 
-    /** The mirror's public host, which serves the npmjs and Maven Central caches. */
+    /** The mirror's public host, which serves the npmjs, Maven Central and Go module caches. */
     public String mirrorHost() {
       return MIRROR_HOST + "." + PLATFORM_PROJECT + "." + domain;
     }
@@ -127,12 +133,15 @@ public class CiSlotAddresses {
     }
 
     /**
-     * The {@code GOPROXY} a step builds Go with, or null for Go's own default. <b>The one place it
-     * is set</b>: null until qits-mirror proxies proxy.golang.org (qits-3107), which then answers
-     * {@code <artifacts go>,<mirror go>,off} here and nowhere else.
+     * The {@code GOPROXY} a step builds Go with. <b>The one place it is set</b>: the platform's own
+     * modules from qits-artifacts first, then qits-mirror's cache of proxy.golang.org (qits-3107),
+     * then {@code off}. Each entry answers 404 for a module it does not hold, so the go command
+     * falls through; the mirror never asks upstream for a module under {@link #goModulePrefix()}.
+     * Both hosts are gated: BOOTSTRAP gives go their credential through {@code GOAUTH}.
      */
     public String goProxy() {
-      return null;
+      return origin(ARTIFACTS_HOST) + GO_HOSTED_PATH + "," + origin(MIRROR_HOST) + GO_CACHE_PATH
+          + ",off";
     }
 
     /**

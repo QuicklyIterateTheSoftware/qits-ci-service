@@ -136,6 +136,8 @@ public class CiSlotSettings {
    *       line.
    *   <li>An {@code _authToken} for {@code registry.qits.$QITS_DOMAIN} and {@code
    *       mirror.qits.$QITS_DOMAIN}, the two npm hosts, appended to {@code ~/.npmrc}.
+   *   <li>{@link #GO_AUTH_COMMAND}, exported as {@code GOAUTH}: the run's bearer for the same two
+   *       hosts, which {@code GOPROXY} names (qits-3107).
    * </ul>
    *
    * <p><b>It points Maven, npm and pnpm at the target's cache volumes</b> (qits-1655): {@link
@@ -385,6 +387,23 @@ public class CiSlotSettings {
         else
           echo "qits-ci: the home directory is not writable, so npm holds no platform credential" >&2
         fi
+        # And Go's (qits-3107): GOPROXY names the registry and the mirror, and both are gated. Go
+        # asks $GOAUTH's command for request headers (go help goauth, Go 1.24 on); this one answers
+        # those two hosts with the run's bearer, read from the environment when go asks, so the
+        # token is written to no file.
+        if [ -n "$QITS_DOMAIN" ]; then
+          cat > /tmp/qits-goauth <<'EOF'
+      #!/bin/sh
+      # GOAUTH's command: one credential set, the two platform hosts and the run's bearer. Any URL
+      # go names as an argument is the same answer. No token, no headers.
+      [ -n "$QITS_TOKEN" ] && [ -n "$QITS_DOMAIN" ] || exit 0
+      printf 'https://registry.qits.%s\nhttps://mirror.qits.%s\n\nAuthorization: Bearer %s\n\n' \
+        "$QITS_DOMAIN" "$QITS_DOMAIN" "$QITS_TOKEN"
+      EOF
+          chmod 0700 /tmp/qits-goauth
+          GOAUTH="command /tmp/qits-goauth"
+          export GOAUTH
+        fi
       fi
       # Every maven call in every step retries a failed download, a connect timeout included
       # (qits-1169): an edge or mirror redeploy must not fail a build. Maven 3.9 reads MAVEN_ARGS on
@@ -512,6 +531,9 @@ public class CiSlotSettings {
    * interpolates nothing at all; this constant is what a caller and a test may name.
    */
   static final String DEPLOY_SETTINGS_FILE = "/tmp/qits-deploy-settings.xml";
+
+  /** The command {@code GOAUTH} names, written by BOOTSTRAP when the step holds a token (qits-3107). */
+  static final String GO_AUTH_COMMAND = "/tmp/qits-goauth";
 
   /**
    * Which daemon binary a run started right now downloads: the version of the protocol dependency

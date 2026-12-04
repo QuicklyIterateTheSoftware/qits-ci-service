@@ -30,8 +30,11 @@
 #   binary that package builds. A root module with several mains (a service and its tools) is not
 #   this recipe's shape; such a repository declares its own `release:` steps.
 # - The Dockerfile builds the binary itself. It receives `QITS_DOMAIN`, `GOPROXY` and `GONOSUMDB`
-#   as build args (empty `GOPROXY` is Go's default), so a `go build` inside it resolves modules the
-#   way the step does.
+#   as build args, so a `go build` inside it resolves modules the way the step does. Both GOPROXY
+#   hosts are gated: the build also gets the run's credential as the secrets `qits-client-id` and
+#   `qits-client-secret` (the token subject and the token, java-service's pair), which the RUN that
+#   downloads modules turns into a netrc for `registry.qits.$QITS_DOMAIN` and
+#   `mirror.qits.$QITS_DOMAIN` (login = id, password = secret; `NETRC=<file>`).
 #
 # ---------------------------------------------------------------------------------------------
 # WHAT THE PLATFORM ADDS, SO THAT THESE SCRIPTS DO NOT
@@ -56,7 +59,8 @@
 #
 # The environment comes from the lease, in one place (CiSlotSpecs): GONOSUMDB names the platform's
 # own module prefix, `qits.$QITS_DOMAIN`, whose modules are in no public checksum database, and
-# GOPROXY is Go's default until qits-mirror proxies proxy.golang.org (qits-3107). The ci-slot image
+# GOPROXY is qits-artifacts' hosted modules, then qits-mirror's cache of proxy.golang.org, then off
+# (qits-3107); GOAUTH gives go the run's bearer for both hosts. The ci-slot image
 # sets GOTOOLCHAIN=local, so a go.mod asking for a newer Go fails rather than downloading one.
 
 release-request:
@@ -73,7 +77,9 @@ release-request:
         --local context=. --local dockerfile=docker \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
         --opt build-arg:GOPROXY="${GOPROXY:-}" \
-        --opt build-arg:GONOSUMDB="${GONOSUMDB:-}"
+        --opt build-arg:GONOSUMDB="${GONOSUMDB:-}" \
+        --secret id=qits-client-id,src=/tmp/qits-client-id \
+        --secret id=qits-client-secret,src=/tmp/qits-client-secret
 
   # `qits-cli: true` for the deployed-pacts fetch below.
   - name: build and test
@@ -191,6 +197,8 @@ release:
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
         --opt build-arg:GOPROXY="${GOPROXY:-}" \
         --opt build-arg:GONOSUMDB="${GONOSUMDB:-}" \
+        --secret id=qits-client-id,src=/tmp/qits-client-id \
+        --secret id=qits-client-secret,src=/tmp/qits-client-secret \
         --output "type=image,name=$ref,push=true"
 
       # THE IMAGE'S SBOM: the binary's module graph, from the root module's one main package.
