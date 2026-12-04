@@ -2444,29 +2444,36 @@ public final class CiReleaseComposer {
    * <p><b>Why it does not read go.sum for hosts.</b> npm's lockfile is an address list, so {@link
    * #lockfileOriginCheck()} reads it for hosts. A {@code go.sum} is not: it holds module paths and
    * hashes, and the go command fetches every module through {@code GOPROXY} whatever host its path
-   * names. So the origin is {@code GOPROXY}'s, which the step's environment sets in one place (the
-   * lease env, qits-3107 sets the mirror there), and the hashes are what keep a proxy honest. What
-   * can still take code from elsewhere, or skip the hashes, is refused:
+   * names. So the origin is {@code GOPROXY}'s, which the lease sets in one place (qits-3107 sets
+   * the mirror there), and the hashes keep a proxy honest. What can still take code from
+   * elsewhere, or skip the hashes, is refused.
+   *
+   * <p><b>Go reads, not this script</b> (security review): every file is parsed by {@code go mod
+   * edit -json} or {@code go work edit -json}, and the environment is read by {@code go env}, so a
+   * quoted path, a comment inside one, the user's go env file and {@code GOROOT/go.env} are all
+   * seen as go sees them. Refused:
    *
    * <ul>
-   *   <li>a {@code replace} (in a {@code go.mod} or {@code go.work}) or a {@code use} (in a {@code
-   *       go.work}) naming a directory: an absolute path always — it builds whatever sits at that
-   *       path on the machine — and a relative one that leaves the checkout or names no directory
-   *       in it, symlinks resolved. A {@code replace} by another module version is fine: it is
-   *       fetched and checked like any other;
-   *   <li>{@code GOFLAGS} with {@code -insecure} (no TLS) or {@code -mod=mod} (the build rewrites
-   *       go.mod and go.sum — no lockfile is rewritten on this platform);
-   *   <li>{@code GOINSECURE}, {@code GONOSUMCHECK} or {@code GONOVERIFY} set, or {@code GOSUMDB=off};
+   *   <li>a {@code replace} with no version (a directory) or a {@code go.work} {@code use}: an
+   *       absolute path always, and a relative one that leaves the checkout or names no directory
+   *       in it, symlinks resolved ({@code cd} and {@code pwd -P}); a path the JSON reader cannot
+   *       decode;
+   *   <li>in {@code GOFLAGS}, split into fields as go splits it, {@code --x} read as {@code -x} and a
+   *       value after {@code =} or in the next field: {@code -insecure} and {@code -modfile} in any
+   *       spelling, and {@code -mod=mod} (the build rewrites go.mod and go.sum — no lockfile is
+   *       rewritten on this platform);
+   *   <li>{@code GOINSECURE}, {@code GONOSUMCHECK} or {@code GONOVERIFY} set, {@code GOSUMDB=off},
+   *       a plain {@code http://} entry in {@code GOPROXY};
    *   <li>{@code GONOSUMDB}, {@code GOPRIVATE} or {@code GONOPROXY} naming anything but the
    *       platform's own module prefix, {@code qits.$QITS_DOMAIN}: those modules are published to
    *       qits-artifacts and are in no public checksum database; every other module is.
    * </ul>
    *
-   * <p>A missing go.sum entry needs no check here: the go command refuses it under its default
-   * {@code -mod=readonly}. {@code vendor}, {@code target}, {@code node_modules} and {@code .git}
-   * are pruned. Clean, it prints one line when it read a Go module and nothing when there is none,
-   * so a step of another language sees no line about Go. The tool floor is {@link
-   * #lockfileOriginCheck()}'s.
+   * <p>A tree with a Go module and no {@code go} command is refused, since nothing can read it. A
+   * missing go.sum entry needs no check here: the go command refuses it under its default {@code
+   * -mod=readonly}. {@code vendor}, {@code target}, {@code node_modules} and {@code .git} are
+   * pruned. Clean, it prints one line when it read a Go module and nothing when there is none, so a
+   * step of another language sees no line about Go and needs no {@code go}.
    *
    * <p>Package-private for {@code CiReleaseComposerTest}, which runs it under {@code sh}.
    */
@@ -2481,95 +2488,161 @@ public final class CiReleaseComposer {
         if [ -z "$files" ]; then
           exit 0
         fi
+        if ! command -v go >/dev/null 2>&1; then
+          echo "qits-ci: this tree has Go modules and this step has no go command to read them" >&2
+          exit 1
+        fi
         refused=0
-        case " ${GOFLAGS:-} " in
-          *" -insecure "* | *" -insecure="*)
-            echo "qits-ci: GOFLAGS carries -insecure, which fetches modules without TLS" >&2
-            refused=1 ;;
-        esac
-        case " ${GOFLAGS:-} " in
-          *" -mod=mod "*)
-            echo "qits-ci: GOFLAGS carries -mod=mod, which rewrites go.mod and go.sum during the" \\
-              "build; no lockfile is rewritten on this platform" >&2
-            refused=1 ;;
-        esac
-        for name in GOINSECURE GONOSUMCHECK GONOVERIFY; do
-          eval "value=\\${$name:-}"
-          if [ -n "$value" ]; then
-            echo "qits-ci: $name is set ($value); every module is fetched over TLS and checked" >&2
-            refused=1
+        refuse() {
+          message=$1
+          shift
+          for part in "$@"; do
+            message="$message $part"
+          done
+          echo "qits-ci: $message" >&2
+          refused=1
+        }
+        # THE ENVIRONMENT AS GO READS IT: the process env, the user's go env file and GOROOT/go.env.
+        if ! values=$(go env GOFLAGS GOINSECURE GONOSUMDB GOPRIVATE GONOPROXY GOPROXY GOSUMDB); then
+          refuse "go env could not be read, so the Go environment cannot be checked"
+          values=
+        fi
+        value() {
+          printf '%s\\n' "$values" | sed -n "$1p"
+        }
+        goflags=$(value 1)
+        # GOFLAGS as go splits it: fields. A flag spelled --x is -x; a value is after = or is the next field.
+        goflag() {
+          shown=$1${2:+=$2}
+          case "$1" in
+            -insecure)
+              refuse "GOFLAGS carries $shown, which fetches modules without TLS" ;;
+            -modfile)
+              refuse "GOFLAGS carries $shown, which builds from a go.mod other than the committed one" ;;
+            -mod)
+              if [ "$2" = mod ]; then
+                refuse "GOFLAGS carries -mod=mod, which rewrites go.mod and go.sum during the build;" \\
+                  "no lockfile is rewritten on this platform"
+              fi ;;
+          esac
+        }
+        pending=
+        set -f
+        for field in $goflags; do
+          if [ -n "$pending" ]; then
+            case "$field" in
+              -*) goflag "$pending" '' ;;
+              *)
+                goflag "$pending" "$field"
+                pending=
+                continue ;;
+            esac
+            pending=
+          fi
+          case "$field" in
+            --*) field=-${field#--} ;;
+            -*) ;;
+            *)
+              refuse "GOFLAGS carries '$field', which is no flag"
+              continue ;;
+          esac
+          case "$field" in
+            *=*) goflag "${field%%=*}" "${field#*=}" ;;
+            *) pending=$field ;;
+          esac
+        done
+        set +f
+        if [ -n "$pending" ]; then
+          goflag "$pending" ''
+        fi
+        goinsecure=$(value 2)
+        if [ -n "$goinsecure" ]; then
+          refuse "GOINSECURE is set ($goinsecure); every module is fetched over TLS and checked"
+        fi
+        for name in GONOSUMCHECK GONOVERIFY; do
+          eval "setting=\\${$name:-}"
+          if [ -n "$setting" ]; then
+            refuse "$name is set ($setting); every module is fetched over TLS and checked"
           fi
         done
-        if [ "${GOSUMDB:-}" = off ]; then
-          echo "qits-ci: GOSUMDB=off turns the checksum database off" >&2
-          refused=1
+        if [ "$(value 7)" = off ]; then
+          refuse "GOSUMDB=off turns the checksum database off"
         fi
-        for name in GONOSUMDB GOPRIVATE GONOPROXY; do
-          eval "value=\\${$name:-}"
-          old_ifs=$IFS
+        old_ifs=$IFS
+        IFS=',|'
+        for proxy in $(value 6); do
+          case "$proxy" in
+            http://*) refuse "GOPROXY names $proxy, which is not TLS" ;;
+          esac
+        done
+        for line in 3:GONOSUMDB 4:GOPRIVATE 5:GONOPROXY; do
+          IFS=$old_ifs
+          patterns=$(value "${line%%:*}")
           IFS=,
-          for pattern in $value; do
+          for pattern in $patterns; do
             case "$pattern" in
               '' | "$internal" | "$internal/"*) ;;
               *)
-                echo "qits-ci: $name names $pattern; only the platform's own modules ($internal)" \\
-                  "skip the checksum database" >&2
-                refused=1 ;;
+                refuse "${line#*:} names $pattern; only the platform's own modules ($internal)" \\
+                  "skip the checksum database" ;;
             esac
           done
-          IFS=$old_ifs
         done
+        IFS=$old_ifs
+        # THE DIRECTORIES A REPLACE OR USE NAMES, as go itself parses the file: a replacement with no
+        # version is a directory. One row each, `<directive><TAB><path>`, the JSON string decoded; a path
+        # still holding a backslash is one this reader cannot decode, and is refused.
         root=$(pwd -P)
         tab=$(printf '\\t')
         modules=0
         for file in $files; do
           modules=$((modules + 1))
           dir=${file%/*}
-          # One row per directory a replace or use names: `<directive><TAB><path>`.
-          rows=$(awk '
-            { sub(/\\/\\/.*$/, "") }
-            /^[[:space:]]*\\)/ { block = ""; next }
-            /^[[:space:]]*(replace|use)[[:space:]]*\\(/ {
-              block = $0; sub(/^[[:space:]]*/, "", block); sub(/[[:space:]]*\\(.*$/, "", block); next
+          case "$file" in
+            */go.work) verb=work ;;
+            *) verb=mod ;;
+          esac
+          # GOFLAGS pinned to a harmless value: the environment's own was checked above, and a flag this
+          # go does not know would stop it reading the file.
+          if ! json=$(cd "$dir" && GOFLAGS=-mod=readonly go "$verb" edit -json "${file##*/}" 2>&1); then
+            refuse "$file: go cannot read it: $json"
+            continue
+          fi
+          rows=$(printf '%s\\n' "$json" | awk '
+            function decoded(line) {
+              sub(/^[^:]*: "/, "", line)
+              sub(/",?[[:space:]]*$/, "", line)
+              gsub(/\\\\u003c/, "<", line)
+              gsub(/\\\\u003e/, ">", line)
+              gsub(/\\\\u0026/, "\\\\&", line)
+              gsub(/\\\\"/, "\\"", line)
+              return line
             }
-            {
-              line = $0
-              if (block == "") {
-                if ($1 != "replace" && $1 != "use") next
-                kind = $1
-                sub(/^[[:space:]]*[a-z]+[[:space:]]+/, "", line)
-              } else {
-                kind = block
-              }
-              if (kind == "replace") {
-                at = index(line, "=>")
-                if (at == 0) next
-                line = substr(line, at + 2)
-              }
-              sub(/^[[:space:]]+/, "", line)
-              split(line, field, /[[:space:]]+/)
-              target = field[1]
-              gsub(/["`]/, "", target)
-              if (target ~ /^\\// || target ~ /^\\.\\.?(\\/|$)/) print kind "\\t" target
-            }' "$file")
+            /"New": \\{/ { inside = 1; path = ""; version = ""; next }
+            inside && /"Path": / { path = decoded($0) }
+            inside && /"Version": / { version = decoded($0) }
+            inside && /^[[:space:]]*\\}/ {
+              inside = 0
+              if (version == "") print "replace\\t" path
+              next
+            }
+            /"DiskPath": / { print "use\\t" decoded($0) }')
           [ -n "$rows" ] || continue
           while IFS="$tab" read -r kind target; do
             case "$target" in
+              *\\\\*)
+                refuse "$file: $kind $target is a path this check cannot read"
+                continue ;;
               /*)
-                echo "qits-ci: $file: $kind $target is an absolute path, which builds whatever sits" \\
-                  "there on the machine" >&2
-                refused=1
+                refuse "$file: $kind $target is an absolute path, which builds whatever sits there" \\
+                  "on the machine"
                 continue ;;
             esac
             resolved=$(cd "$dir" && cd "$target" 2>/dev/null && pwd -P) || resolved=
             case "$resolved" in
               "$root" | "$root"/*) ;;
-              '')
-                echo "qits-ci: $file: $kind $target names no directory in this checkout" >&2
-                refused=1 ;;
-              *)
-                echo "qits-ci: $file: $kind $target leaves the checkout ($resolved)" >&2
-                refused=1 ;;
+              '') refuse "$file: $kind $target names no directory in this checkout" ;;
+              *) refuse "$file: $kind $target leaves the checkout ($resolved)" ;;
             esac
           done <<EOF
         $rows

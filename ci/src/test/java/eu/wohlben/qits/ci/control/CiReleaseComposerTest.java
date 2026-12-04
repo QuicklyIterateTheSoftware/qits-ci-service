@@ -3706,11 +3706,27 @@ public class CiReleaseComposerTest {
     builder.environment().clear();
     builder.environment().put("PATH", System.getenv("PATH"));
     builder.environment().put("QITS_DOMAIN", "example.org");
+    // go reads its user config under HOME; a fresh one, so only what a test sets is there.
+    builder.environment().put("HOME", tree.getParent().toString());
     builder.environment().putAll(env);
     Process process = builder.start();
     String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
     process.waitFor();
     return Map.entry(process.exitValue(), output);
+  }
+
+  /**
+   * The check reads every Go file through the go command, which the ci-slot image carries. A host
+   * without Go skips the tests that need it rather than failing them on a missing tool.
+   */
+  private static void assumeGo() {
+    boolean present;
+    try {
+      present = new ProcessBuilder("go", "version").start().waitFor() == 0;
+    } catch (Exception e) {
+      present = false;
+    }
+    assumeTrue(present, "no go command on this host");
   }
 
   private static void write(Path tree, String file, String content) throws IOException {
@@ -3736,6 +3752,7 @@ public class CiReleaseComposerTest {
   @Test
   public void theGoCheckPassesReplacesInsideTheCheckoutAndTheInternalChecksumException(
       @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
     Path tree = Files.createDirectories(work.resolve("tree"));
     write(
         tree,
@@ -3771,6 +3788,7 @@ public class CiReleaseComposerTest {
   @Test
   public void theGoCheckRefusesADirectoryOutsideTheCheckoutNamingEach(
       @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
     Path tree = Files.createDirectories(work.resolve("tree"));
     Files.createDirectories(work.resolve("outside"));
     write(
@@ -3818,6 +3836,7 @@ public class CiReleaseComposerTest {
   @Test
   public void theGoCheckRefusesAnEnvironmentThatSkipsTheChecksOrTls(
       @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
     Path tree = Files.createDirectories(work.resolve("tree"));
     write(tree, "go.mod", "module qits.example.org/x\n");
 
@@ -3849,6 +3868,101 @@ public class CiReleaseComposerTest {
       assertTrue(output.contains(line), line + "\n---\n" + output);
     }
     assertFalse(output.contains("GONOSUMDB names qits.example.org;"), output);
+  }
+
+  @Test
+  public void theGoCheckReadsAQuotedPathAsGoDoesAndCommentMarksInsideItAreNoComment(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    // Security review: a line parser that cut at `//` read `"../../outside//x"` as `"../..` and
+    // lost the escape. go reads the whole quoted string, and so does the check now.
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    Files.createDirectories(work.resolve("outside/x"));
+    write(
+        tree,
+        "go.mod",
+        """
+        module qits.example.org/x
+
+        replace github.com/a/b => "../outside//x" // looks like a comment
+        replace github.com/c/d => "./in//side"
+        """);
+    Files.createDirectories(tree.resolve("in/side"));
+    write(tree, "go.work", "use \"../outside//x\"\n");
+
+    Map.Entry<Integer, String> result = runGoCheck(tree, Map.of());
+
+    String output = result.getValue();
+    assertEquals(1, result.getKey(), output);
+    String outside = work.resolve("outside/x").toRealPath().toString();
+    assertTrue(
+        output.contains(
+            "qits-ci: ./go.mod: replace ../outside//x leaves the checkout (" + outside + ")\n"),
+        output);
+    assertTrue(
+        output.contains(
+            "qits-ci: ./go.work: use ../outside//x leaves the checkout (" + outside + ")\n"),
+        output);
+    assertFalse(output.contains("./in//side"), output);
+  }
+
+  @Test
+  public void theGoCheckReadsGoflagsInEverySpellingGoAccepts(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    // Security review: --insecure, -modfile=x and `-mod mod` are the same flags to go.
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    for (Map.Entry<String, String> spelling :
+        Map.of(
+                "--insecure", "qits-ci: GOFLAGS carries -insecure, which fetches modules without TLS\n",
+                "-insecure=true",
+                    "qits-ci: GOFLAGS carries -insecure=true, which fetches modules without TLS\n",
+                "-modfile=x",
+                    "qits-ci: GOFLAGS carries -modfile=x, which builds from a go.mod other than the"
+                        + " committed one\n",
+                "--modfile=other.mod",
+                    "qits-ci: GOFLAGS carries -modfile=other.mod, which builds from a go.mod other"
+                        + " than the committed one\n",
+                "-mod mod",
+                    "qits-ci: GOFLAGS carries -mod=mod, which rewrites go.mod and go.sum during the"
+                        + " build; no lockfile is rewritten on this platform\n",
+                "-tags=a --mod=mod",
+                    "qits-ci: GOFLAGS carries -mod=mod, which rewrites go.mod and go.sum during the"
+                        + " build; no lockfile is rewritten on this platform\n")
+            .entrySet()) {
+      Map.Entry<Integer, String> result = runGoCheck(tree, Map.of("GOFLAGS", spelling.getKey()));
+      assertEquals(1, result.getKey(), spelling.getKey() + "\n" + result.getValue());
+      assertTrue(
+          result.getValue().contains(spelling.getValue()),
+          spelling.getKey() + "\n" + result.getValue());
+    }
+    for (String harmless : List.of("-mod=readonly", "-mod vendor", "--tags=x -trimpath")) {
+      Map.Entry<Integer, String> result = runGoCheck(tree, Map.of("GOFLAGS", harmless));
+      assertEquals(0, result.getKey(), harmless + "\n" + result.getValue());
+    }
+  }
+
+  @Test
+  public void theGoCheckReadsTheEnvironmentFromGosOwnEnvFileToo(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    // `go env -w` writes a file the process environment never shows; go env reads it.
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    Path goenv = work.resolve("goenv");
+    Files.writeString(goenv, "GOFLAGS=-insecure\nGOSUMDB=off\nGOPROXY=http://proxy.example\n");
+
+    Map.Entry<Integer, String> result = runGoCheck(tree, Map.of("GOENV", goenv.toString()));
+
+    String output = result.getValue();
+    assertEquals(1, result.getKey(), output);
+    assertTrue(
+        output.contains("qits-ci: GOFLAGS carries -insecure, which fetches modules without TLS\n"),
+        output);
+    assertTrue(output.contains("qits-ci: GOSUMDB=off turns the checksum database off\n"), output);
+    assertTrue(
+        output.contains("qits-ci: GOPROXY names http://proxy.example, which is not TLS\n"), output);
   }
 
   @Test

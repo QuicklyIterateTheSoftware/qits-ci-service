@@ -711,9 +711,11 @@ variables below set and commit it.
 
 **A Go module builds only from the checkout and from `GOPROXY`** (epic qits-3101). A `go.sum` names
 no host — the go command fetches every module through `GOPROXY` and checks it against `go.sum` —
-so the prelude's `/tmp/qits-go-origins.sh` checks what can get around that: a `replace` or `go.work`
-`use` naming an absolute path or a directory outside the checkout, `GOFLAGS` with `-insecure` or
-`-mod=mod`, `GOINSECURE`, `GOSUMDB=off`, and a `GONOSUMDB`/`GOPRIVATE`/`GONOPROXY` naming anything but
+so the prelude's `/tmp/qits-go-origins.sh` checks what can get around that, reading each file with
+`go mod edit -json`/`go work edit -json` and the environment with `go env` (so quoting, the go env
+file and `GOROOT/go.env` are read as go reads them): a `replace` or `go.work`
+`use` naming an absolute path or a directory outside the checkout, `GOFLAGS` with `-insecure`, `-modfile`
+or `-mod=mod` in any spelling, `GOINSECURE`, `GOSUMDB=off`, a plain `http://` `GOPROXY`, and a `GONOSUMDB`/`GOPRIVATE`/`GONOPROXY` naming anything but
 the platform's own module prefix `qits.$QITS_DOMAIN`. It says nothing in a tree with no `go.mod`.
 The lease sets `GONOSUMDB=qits.<domain>` for every step, and `GOPROXY` in the same place
 (`CiSlotAddresses.Plane#goProxy`) once qits-mirror serves Go modules (qits-3107).
