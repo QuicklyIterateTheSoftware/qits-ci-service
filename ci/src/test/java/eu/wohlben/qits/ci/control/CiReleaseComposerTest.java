@@ -4059,25 +4059,42 @@ public class CiReleaseComposerTest {
   @Test
   public void theGoCheckRefusesGoFilesOnPathsThatWouldSplitOrExpandInTheShell(
       @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
-    // Security review: `for file in $files` split on spaces and expanded `*`, so a directory named
-    // `*` or `a b` could make the loop read other files and skip the real one.
-    for (String dir : List.of("*", "a b", "x\ny")) {
-      Path tree = Files.createDirectories(work.resolve("tree-" + Math.abs(dir.hashCode())));
+    // Security review: a name with `*`, a space, a newline or a non-UTF-8 byte could split or
+    // expand in the shell and hide the real go.mod. Each is refused, shown with ? per other byte.
+    // The directory is made by printf, so the name's bytes are exactly these whatever Java's
+    // file name encoding is.
+    Map<String, String> shown =
+        Map.of(
+            "*", "./?/go.mod",
+            "a b", "./a?b/go.mod",
+            "x\\ny", "./x?y/go.mod",
+            "d\\377", "./d?/go.mod");
+    int at = 0;
+    for (Map.Entry<String, String> name : shown.entrySet()) {
+      Path tree = Files.createDirectories(work.resolve("tree" + at++));
       write(tree, "go.mod", "module qits.example.org/x\n");
-      write(tree, dir + "/go.mod", "module qits.example.org/x/y\nreplace a => /etc\n");
+      Process mkdir =
+          new ProcessBuilder(
+                  "sh",
+                  "-c",
+                  "d=$(printf '" + name.getKey() + "_'); d=${d%_}; mkdir \"$d\" &&"
+                      + " printf 'module qits.example.org/x/y\\nreplace a => /etc\\n' > \"$d/go.mod\"")
+              .directory(tree.toFile())
+              .redirectErrorStream(true)
+              .start();
+      assertEquals(0, mkdir.waitFor(), new String(mkdir.getInputStream().readAllBytes()));
 
-      Map.Entry<Integer, String> result = runGoCheck(tree, Map.of());
+      Map.Entry<Integer, String> result = runGoCheck(tree, Map.of("LANG", "en_US.UTF-8"));
 
       String output = result.getValue();
-      assertEquals(1, result.getKey(), dir + "\n" + output);
+      assertEquals(1, result.getKey(), name.getKey() + "\n" + output);
       assertTrue(
           output.startsWith(
-              "qits-ci: these Go files sit on paths with characters outside A-Z a-z 0-9 . _ / @ + -,"
+              "qits-ci: these Go files sit on paths with bytes outside A-Z a-z 0-9 . _ / @ + -,"
                   + " which this check does not read; rename the directories:\n"),
           output);
-      // Each printed line is indented, so a newline in the name shows as two indented lines.
-      assertTrue(
-          output.contains("  ./" + dir.replace("\n", "\n  ") + "/go.mod\n"), dir + "\n" + output);
+      assertTrue(output.contains("  " + name.getValue() + "\n"), name.getKey() + "\n" + output);
+      assertFalse(output.contains("origins checked"), output);
     }
   }
 

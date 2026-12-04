@@ -2474,10 +2474,13 @@ public final class CiReleaseComposer {
    *       qits-artifacts and are in no public checksum database; every other module is.
    * </ul>
    *
-   * <p>A go.mod or go.work on a path with a character outside {@code [A-Za-z0-9._/@+-]} — a
-   * space, a newline, a glob character — is refused before anything iterates (security review):
-   * such a name would split or expand in the shell loop and could hide the real file. find selects
-   * both sets itself, and the loop runs with globbing off and only newlines splitting.
+   * <p>A go.mod or go.work on a path with a byte outside {@code [A-Za-z0-9._/@+-]} — a space, a
+   * newline, a glob character, a non-ASCII byte — is refused before anything iterates (security
+   * review): such a name could split or expand in the shell and hide the real file. The script
+   * runs with {@code LC_ALL=C}; find hands each path to a shell as one argument ({@code -exec sh -c
+   * … {} +}, which is NUL-safe where {@code read -d ''} is not POSIX), and that shell checks it with
+   * a {@code case} on the safe bytes. The loop reads that one-path-per-line listing and checks each
+   * path again; no list is word-split.
    *
    * <p>A tree with a Go module and no {@code go} command is refused, since nothing can read it. A
    * missing go.sum entry needs no check here: the go command refuses it under its default {@code
@@ -2493,20 +2496,31 @@ public final class CiReleaseComposer {
         set -eu
         : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no Go module origin can be checked}"
         internal="qits.$QITS_DOMAIN"
-        # Every go.mod and go.work, and only paths of a safe set of characters: a name with a space, a
-        # newline or a glob character would split or expand in the loop below and hide the real file, so
-        # such a path is refused outright, by find itself, before anything iterates over it.
-        unsafe=$(find . \\( -name .git -o -name node_modules -o -name target -o -name vendor \\) -prune \\
-          -o -type f \\( -name go.mod -o -name go.work \\) -path '*[!A-Za-z0-9._/@+-]*' -print)
-        files=$(find . \\( -name .git -o -name node_modules -o -name target -o -name vendor \\) -prune \\
-          -o -type f \\( -name go.mod -o -name go.work \\) ! -path '*[!A-Za-z0-9._/@+-]*' -print | sort)
-        if [ -z "$files" ] && [ -z "$unsafe" ]; then
+        # Bytes, not characters: every match below is by byte, whatever locale the step runs in.
+        LC_ALL=C
+        export LC_ALL
+        # Every go.mod and go.work. find hands each path to a shell as one argument, so no byte in a name
+        # can split or expand it; that shell checks the path against a safe set of bytes and prints
+        # `file <path>` when it passes, and `unsafe <path, each other byte shown as ?>` when it does not.
+        # So every line of the listing is one path, and a path with a space, a newline, a glob character
+        # or a non-ASCII byte is refused before anything iterates over it.
+        listing=$(find . \\( -name .git -o -name node_modules -o -name target -o -name vendor \\) -prune \\
+          -o -type f \\( -name go.mod -o -name go.work \\) -exec sh -c '
+            for f do
+              case "$f" in
+                *[!A-Za-z0-9._/@+-]*)
+                  printf "unsafe %s\\n" "$(printf "%s" "$f" | tr -c "A-Za-z0-9._/@+-" "?")" ;;
+                *) printf "file %s\\n" "$f" ;;
+              esac
+            done' sh {} + | sort)
+        if [ -z "$listing" ]; then
           exit 0
         fi
+        unsafe=$(printf '%s\\n' "$listing" | sed -n 's/^unsafe /  /p')
         if [ -n "$unsafe" ]; then
-          echo "qits-ci: these Go files sit on paths with characters outside A-Z a-z 0-9 . _ / @ + -," \\
+          echo "qits-ci: these Go files sit on paths with bytes outside A-Z a-z 0-9 . _ / @ + -," \\
             "which this check does not read; rename the directories:" >&2
-          printf '%s\\n' "$unsafe" | sed 's/^/  /' >&2
+          printf '%s\\n' "$unsafe" >&2
           exit 1
         fi
         if ! command -v go >/dev/null 2>&1; then
@@ -2658,8 +2672,8 @@ public final class CiReleaseComposer {
             case "$gowork_dir" in
               "$root" | "$root"/*)
                 gowork_file=.${gowork_dir#"$root"}/${gowork##*/}
-                case "$nl$files$nl" in
-                  *"$nl$gowork_file$nl"*)
+                case "$nl$listing$nl" in
+                  *"${nl}file $gowork_file$nl"*)
                     case "$gowork_file" in
                       */go.work) ;;
                       *) refuse "GOWORK names $gowork, which is no go.work file" ;;
@@ -2670,11 +2684,14 @@ public final class CiReleaseComposer {
             esac ;;
         esac
         modules=0
-        old_ifs=$IFS
-        set -f
-        IFS=$nl
-        for file in $files; do
-          IFS=$old_ifs
+        while IFS= read -r entry; do
+          file=${entry#file }
+          # The listing's own check, again where the path is used: nothing outside the safe bytes.
+          case "$file" in
+            '' | *[!A-Za-z0-9._/@+-]*)
+              refuse "a Go file path this check cannot read safely"
+              continue ;;
+          esac
           modules=$((modules + 1))
           dir=${file%/*}
           case "$file" in
@@ -2683,7 +2700,7 @@ public final class CiReleaseComposer {
           esac
           # GOFLAGS pinned to a harmless value: the environment's own was checked above, and a flag this
           # go does not know would stop it reading the file.
-          if ! json=$(cd "$dir" && GOFLAGS=-mod=readonly go "$verb" edit -json "${file##*/}" 2>&1); then
+          if ! json=$(cd "$dir" && GOFLAGS=-mod=readonly go "$verb" edit -json "${file##*/}" 2>&1 </dev/null); then
             refuse "$file: go cannot read it: $json"
             continue
           fi
@@ -2723,13 +2740,12 @@ public final class CiReleaseComposer {
               '') refuse "$file: $kind $target names no directory in this checkout" ;;
               *) refuse "$file: $kind $target leaves the checkout ($resolved)" ;;
             esac
-          done <<EOF
+          done <<QITS_GO_ROWS
         $rows
-        EOF
-          IFS=$nl
-        done
-        IFS=$old_ifs
-        set +f
+        QITS_GO_ROWS
+        done <<QITS_GO_FILES
+        $listing
+        QITS_GO_FILES
         if [ "$refused" -ne 0 ]; then
           echo "qits-ci: a Go build here builds only from this checkout and from GOPROXY, every" \\
             "module checked against go.sum and the checksum database" >&2
