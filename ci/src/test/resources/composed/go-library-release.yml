@@ -492,6 +492,28 @@ steps:
         echo "release.yml declares no go artifact, so this go-library release publishes no module"
         exit 0
       fi
+      # THE GIT VIEW cyclonedx-gomod NEEDS (qits-3135). It reads the main module's version from git
+      # through go-git, which cannot read the linked worktree this step runs in ("git: object not
+      # found"), and it takes a version only from a semver tag. So it reads a clone of the tag,
+      # tagged with the release's Go version, the one the platform publishes: 2026.1204.81632 is
+      # v0.20261204.81632 (owner ruling; month and day padded, the time not).
+      year=${QITS_VERSION%%.*}
+      month_day=${QITS_VERSION#*.}
+      time=${month_day#*.}
+      month_day=${month_day%%.*}
+      case "$month_day" in ???) month_day=0$month_day ;; esac
+      go_version=v0.$year$month_day.$time
+      case "$go_version" in
+        v0.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*) ;;
+        *)
+          echo "release $QITS_VERSION makes no Go version (v0.YYYYMMDD.HMMSS): $go_version" >&2
+          exit 1 ;;
+      esac
+      tree=$(pwd -P)
+      sbom_tree=$(mktemp -d)/tree
+      git -c advice.detachedHead=false clone --quiet --no-tags --depth 1 \
+        --branch "$QITS_VERSION" "file://$tree" "$sbom_tree"
+      git -C "$sbom_tree" tag "$go_version"
       printf '%s\n' "$flow" | while IFS= read -r entry; do
         [ -n "$entry" ] || continue
         name=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*name:[[:space:]]*"\{0,1\}\([^",}[:space:]]*\).*/\1/p')
@@ -513,8 +535,8 @@ steps:
         fi
         (cd "$path" && go build ./...)
         mkdir -p "$(dirname "$module_sbom")"
-        cyclonedx-gomod mod -json -output "$module_sbom" "$path"
-        echo "wrote $module_sbom for $module"
+        cyclonedx-gomod mod -json -output "$tree/$module_sbom" "$sbom_tree/$path"
+        echo "wrote $module_sbom for $module at $go_version"
       done
       QITS_SLOT_EOF
       if command -v bash > /dev/null 2>&1; then
