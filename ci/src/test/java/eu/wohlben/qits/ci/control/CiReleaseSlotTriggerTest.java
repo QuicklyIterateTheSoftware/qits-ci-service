@@ -201,10 +201,14 @@ public class CiReleaseSlotTriggerTest extends CiTestSupport {
   }
 
   private CiEventTriggerService.Arrival release() {
+    return release(Instant.parse("2026-09-06T10:00:00Z"));
+  }
+
+  private CiEventTriggerService.Arrival release(Instant occurredAt) {
     return new CiEventTriggerService.Arrival(
         UUID.randomUUID().toString(),
         CiReleaseComposer.RELEASE_EVENT,
-        Instant.parse("2026-09-06T10:00:00Z"),
+        occurredAt,
         "{\"repository\":\"qits-target\",\"version\":\"2026.906.100732\",\"commitSha\":\""
             + RELEASED_SHA
             + "\"}");
@@ -745,6 +749,84 @@ public class CiReleaseSlotTriggerTest extends CiTestSupport {
     assertEquals(CiReleaseSlotParser.CONFIG_PATH, recovered.get(0).configPath);
     assertEquals(arrival.eventId(), recovered.get(0).triggerEventId, "under the original event");
     assertFalse(stillOwed(arrival.eventId()), "and the ledger is clear again");
+  }
+
+  // A tag the reading git host does not hold YET (qits-3142). With two git hosts, qits-projects tags
+  // on one and qits-ci reads from the other a second before the sync copies the tag. The 404 for
+  // release.yml was read as "this repository declares no release cycle", the event was settled, and
+  // the release never got its publish run, with no log line.
+
+  @Test
+  public void aReleaseWhoseCommitTheGitHostDoesNotHoldYetStaysOwedAndIsBuiltOnceItDoes()
+      throws Exception {
+    // First probe: not held. Every probe after it: held — the sync has copied the tag.
+    fakeConfig.putCommit(repoId, RELEASED_SHA, CiConfigSource.CommitHeld.GONE);
+    fakeConfig.putCommit(repoId, RELEASED_SHA, CiConfigSource.CommitHeld.HELD);
+
+    CiEventTriggerService.Arrival arrival = release(Instant.now());
+    deliverThroughTheLedger(arrival);
+
+    assertEquals(List.of(), runService.runsFor(repoId), "release.yml was not readable yet");
+    assertTrue(stillOwed(arrival.eventId()), "and the event is NOT settled");
+
+    seedSlots(
+        """
+        release:
+          - image: alpine:3
+            script: echo publish
+        """);
+    engine.sweepOwed(Instant.now().plusSeconds(60));
+    suiteRunner.awaitIdle();
+    forgetLoadedEntities();
+
+    List<CiRun> recovered = runService.runsFor(repoId);
+    assertEquals(1, recovered.size(), "the publish run the release was owed");
+    assertEquals(RELEASED_SHA, recovered.get(0).commitSha);
+    assertEquals(arrival.eventId(), recovered.get(0).triggerEventId, "under the original event");
+    assertFalse(stillOwed(arrival.eventId()), "and the ledger is clear again");
+  }
+
+  @Test
+  public void aReleaseWhoseCommitTheGitHostCannotBeAskedAboutStaysOwed() throws Exception {
+    fakeConfig.putCommit(repoId, RELEASED_SHA, CiConfigSource.CommitHeld.UNKNOWN);
+
+    CiEventTriggerService.Arrival arrival = release(Instant.now());
+    deliverThroughTheLedger(arrival);
+
+    assertEquals(List.of(), runService.runsFor(repoId));
+    assertTrue(stillOwed(arrival.eventId()), "nothing was learned, so the event stays owed");
+  }
+
+  @Test
+  public void aReleaseOfAHeldCommitWithNoSlotFileIsSettled() throws Exception {
+    // The host holds the commit and it carries no release.yml: the repository declares no release
+    // cycle, which is final.
+    CiEventTriggerService.Arrival arrival = release(Instant.now());
+    deliverThroughTheLedger(arrival);
+
+    assertEquals(List.of(), runService.runsFor(repoId));
+    assertFalse(stillOwed(arrival.eventId()), "a held commit without release.yml is final");
+    assertTrue(
+        fakeConfig.commitProbes().contains(repoId + "@" + RELEASED_SHA),
+        "the named repository was asked whether it holds the commit");
+    assertFalse(
+        fakeConfig.commitProbes().contains(wrapperId + "@" + RELEASED_SHA),
+        "a candidate the event does not name is never asked");
+  }
+
+  @Test
+  public void aReleaseWhoseCommitStaysMissingPastThePatienceIsSettled() throws Exception {
+    fakeConfig.putCommit(repoId, RELEASED_SHA, CiConfigSource.CommitHeld.GONE);
+
+    CiEventTriggerService.Arrival arrival =
+        release(
+            Instant.now()
+                .minus(CiEventTriggerService.UNHELD_REVISION_PATIENCE)
+                .minusSeconds(60));
+    deliverThroughTheLedger(arrival);
+
+    assertEquals(List.of(), runService.runsFor(repoId));
+    assertFalse(stillOwed(arrival.eventId()), "gone rather than late: settled, not owed forever");
   }
 
   // The same case one read EARLIER (qits-1080): the named repository's trigger listing does not

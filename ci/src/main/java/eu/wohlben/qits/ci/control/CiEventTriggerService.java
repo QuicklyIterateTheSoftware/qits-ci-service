@@ -830,7 +830,7 @@ public class CiEventTriggerService {
     // THE REVISION THIS EVENT IS ABOUT, which for the two release events is the fold or the tag and
     // never main — see releaseRevision. The repository's own committed trigger files above are read
     // at main, exactly as they always were; only the release SLOTS move.
-    ReleaseSlots slots = releaseSlots(repo, repoId, arrival, revision);
+    ReleaseSlots slots = releaseSlots(repo, repoId, arrival, revision, owedIfSilent);
     // Whether every document this candidate declares was evaluated to a conclusion. A step image
     // this platform publishes whose digest could not be resolved is the second way that can be
     // false — see evaluateTrigger — and it is the release.yml read's case one layer down: nothing
@@ -1250,14 +1250,14 @@ public class CiEventTriggerService {
    * on the platform, not the unmigrated ones. So the read is reported as unread, the evaluation
    * stays owed, and a sweep asks again.
    *
-   * <p><b>A 404 at the event's own revision is still {@code ABSENT} and still final</b>, and that is
-   * the same sentence rather than a new leniency. The host answered; it holds no {@code release.yml}
-   * at that commit — because the repository declares none there, or because the commit itself is not
-   * one it holds, which for a fold that was announced and a tag that was cut means the ref is gone
-   * rather than late. Neither improves by asking again, and every candidate that is not the one this
-   * release event names answers exactly this way, since the payload's commit lives in one repository
-   * only. A blip is the other status and is the one that leaves the event owed.
+   * <p><b>A 404 at the event's own revision is final only when the host holds that commit.</b>
+   * Every candidate that is not the one this release event names answers 404, since the payload's
+   * commit lives in one repository only, and for them that is final. For the named repository a 404
+   * can also mean the host does not hold the commit YET — two git hosts and a sync between them
+   * (qits-3142) — so {@link #absentAtTheNamedRevision} asks, and a missing commit leaves the event
+   * owed.
    *
+   * @param named whether this candidate is the repository the release event names
    * @param revision the revision this event is about — {@link #releaseRevision}'s answer, resolved
    *     once for the whole evaluation, and the revision the run this composes will check out. Null
    *     for every event that is not a release event; carrying no sha when the release event named
@@ -1267,7 +1267,8 @@ public class CiEventTriggerService {
       CiRepoRef repo,
       String repoId,
       Arrival arrival,
-      ReleaseRevision revision) {
+      ReleaseRevision revision,
+      boolean named) {
     if (revision == null) {
       return ReleaseSlots.NONE;
     }
@@ -1288,6 +1289,12 @@ public class CiEventTriggerService {
               + " owed, so a sweep evaluates it again",
           repoId, CiReleaseSlotParser.CONFIG_PATH, rev);
       return ReleaseSlots.UNREADABLE;
+    }
+    if (found.status() == CiConfigSource.FileLookup.Status.ABSENT && named) {
+      ReleaseSlots late = absentAtTheNamedRevision(repo, repoId, arrival, rev);
+      if (late != null) {
+        return late;
+      }
     }
     if (found.status() != CiConfigSource.FileLookup.Status.FOUND) {
       return ReleaseSlots.NONE;
@@ -1320,6 +1327,48 @@ public class CiEventTriggerService {
     return document == null
         ? ReleaseSlots.NO_RUN
         : new ReleaseSlots(false, document, attempt.archetype());
+  }
+
+  /**
+   * How long a release event stays owed while the git host does not hold the commit it names. Past
+   * this, the commit is taken as gone rather than late, and the event is settled with an ERROR.
+   */
+  static final Duration UNHELD_REVISION_PATIENCE = Duration.ofHours(24);
+
+  /**
+   * A 404 for {@code release.yml} in the repository the release event names: is the file missing,
+   * or is the commit missing (qits-3142)?
+   *
+   * <p>A 404 used to be final here. That broke when the platform got two git hosts: qits-projects
+   * tags on one, qits-ci reads from the other, and the sync copies the tag a second later. The read
+   * that comes first gets a 404 for a commit the reading host does not hold yet, and the release got
+   * no run, with no log line. So one more read asks whether the host holds the commit at all.
+   *
+   * @return null when the host holds the commit, so the 404 means "no release.yml" and stays final;
+   *     {@link ReleaseSlots#UNREADABLE} (the event stays owed) when it does not hold it or could not
+   *     say; {@link ReleaseSlots#NONE} when the commit has been missing longer than {@link
+   *     #UNHELD_REVISION_PATIENCE}
+   */
+  private ReleaseSlots absentAtTheNamedRevision(
+      CiRepoRef repo, String repoId, Arrival arrival, String rev) {
+    CiConfigSource.CommitHeld held = configSource.commitHeld(repo, rev);
+    if (held == CiConfigSource.CommitHeld.HELD) {
+      return null;
+    }
+    if (held == CiConfigSource.CommitHeld.GONE
+        && arrival.occurredAt() != null
+        && arrival.occurredAt().isBefore(Instant.now().minus(UNHELD_REVISION_PATIENCE))) {
+      LOG.errorf(
+          "%s: the git host still does not hold %s, which %s %s names, after %s — no release run;"
+              + " the event is settled",
+          repoId, rev, arrival.eventName(), arrival.eventId(), UNHELD_REVISION_PATIENCE);
+      return ReleaseSlots.NONE;
+    }
+    LOG.warnf(
+        "%s: %s could not be read at %s, because the git host does not hold that commit (%s) — no"
+            + " release pipeline was composed and %s %s stays owed, so a sweep evaluates it again",
+        repoId, CiReleaseSlotParser.CONFIG_PATH, rev, held, arrival.eventName(), arrival.eventId());
+    return ReleaseSlots.UNREADABLE;
   }
 
   /**
