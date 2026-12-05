@@ -360,10 +360,14 @@ public class MaintenanceBumpBranchTest {
     return all;
   }
 
-  /** Every process is isolated from the host's git configuration, credential helpers included. */
+  /**
+   * Every process is isolated from the host's git configuration, credential helpers included, and
+   * from the host's QITS_* variables. In a CI step the host carries QITS_CI_PUSH_URL (the
+   * githost-go-writes toggle), and the script pushes there in preference to the test's remote.
+   */
   private Process start(Path at, Map<String, String> env, String... command) throws Exception {
     ProcessBuilder builder = new ProcessBuilder(command).directory(at.toFile()).redirectErrorStream(true);
-    builder.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
+    builder.environment().keySet().removeIf(name -> name.startsWith("GIT_") || name.startsWith("QITS_"));
     builder.environment().put("GIT_CONFIG_GLOBAL", "/dev/null");
     builder.environment().put("GIT_CONFIG_NOSYSTEM", "1");
     builder.environment().put("HOME", dir.toString());
