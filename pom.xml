@@ -165,6 +165,7 @@
         <!-- qits-workspaces-service's consumer pact (epic qits-1681): the run read a declared wait on a
              run makes (getRun). The first pin is set by hand; later ones are maintenance bumps. -->
         <qits.workspaces-service-pacts-qits-ci-service.version>2026.1028.174331</qits.workspaces-service-pacts-qits-ci-service.version>
+        <qits.projects-frontend-pacts-qits-ci-service.version>2026.1205.125617</qits.projects-frontend-pacts-qits-ci-service.version>
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
