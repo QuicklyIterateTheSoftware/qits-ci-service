@@ -411,6 +411,71 @@ public class PackagedPlatformPipelinesTest {
     assertTrue(script.contains("--out docs/database"), script);
   }
 
+  // --- the Go branch of the entity kinds (qits-3182) --------------------------------------------
+
+  @Test
+  public void theEntityKindsRunAGoServicesOwnTestInUpdateModeBeforeTheMavenBuild(@TempDir Path dir)
+      throws Exception {
+    for (String[] kind :
+        List.of(
+            new String[] {"entity-diagram", "TestEntityDiagram", "no pom.xml: only JPA"},
+            new String[] {"entity-exposure", "TestEntityExposure", "no pom.xml: entity-exposure"})) {
+      String path = "ci/src/main/resources/platform-pipelines/automations/" + kind[0] + ".yml";
+      String script =
+          kindScript(triggerParser.parse(path, composedKind(kind[0])).pipeline().steps().get(0).script());
+      int go = script.indexOf("if [ ! -f pom.xml ] && [ -f go.mod ]; then");
+      int find = script.indexOf("grep -rlE --include='*_test.go' '^func " + kind[1] + "\\(' .");
+      int none = script.indexOf("a Go repository with no " + kind[1]);
+      int run =
+          script.indexOf(
+              "QITS_GOLDEN_UPDATE=true go test -count=1 -run '^" + kind[1] + "$' $packages");
+      int noPom = script.indexOf(kind[2]);
+      assertTrue(go >= 0 && go < find && find < none && none < run && run < noPom, script);
+      assertTrue(script.indexOf("export CGO_ENABLED=1") < run, script);
+      assertTrue(script.indexOf("exit 0", run) < noPom, "the Go branch ends before the maven one");
+      runGoBranch(dir.resolve(kind[0]), script, kind[1]);
+    }
+  }
+
+  /**
+   * Runs the kind's script in a Go tree with a fake {@code go} on PATH: the test's package is the
+   * only one tested, in update mode; without the test the script fails.
+   */
+  private static void runGoBranch(Path dir, String script, String test) throws Exception {
+    Path bin = Files.createDirectories(dir.resolve("bin"));
+    Path tree = Files.createDirectories(dir.resolve("tree"));
+    Path log = dir.resolve("go.log");
+    Path go = bin.resolve("go");
+    Files.writeString(
+        go, "#!/bin/sh\necho \"QITS_GOLDEN_UPDATE=$QITS_GOLDEN_UPDATE CGO_ENABLED=$CGO_ENABLED $*\" >> " + log + "\n");
+    go.toFile().setExecutable(true);
+    Files.writeString(tree.resolve("go.mod"), "module example.test/x\n");
+    Path kindFile = dir.resolve("kind.sh");
+    Files.writeString(kindFile, script);
+
+    ProcessBuilder without = new ProcessBuilder("sh", "-eu", kindFile.toString()).directory(tree.toFile());
+    without.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+    without.redirectErrorStream(true);
+    Process first = without.start();
+    String firstOut = new String(first.getInputStream().readAllBytes());
+    assertEquals(1, first.waitFor(), firstOut);
+    assertTrue(firstOut.contains("a Go repository with no " + test), firstOut);
+
+    Path pkg = Files.createDirectories(tree.resolve("internal/contracts"));
+    Files.writeString(pkg.resolve("docs_test.go"), "package contracts\n\nfunc " + test + "(t *testing.T) {}\n");
+    Files.createDirectories(tree.resolve("other"));
+    Files.writeString(tree.resolve("other/other_test.go"), "package other\n\nfunc TestOther(t *testing.T) {}\n");
+    ProcessBuilder with = new ProcessBuilder("sh", "-eu", kindFile.toString()).directory(tree.toFile());
+    with.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+    with.redirectErrorStream(true);
+    Process second = with.start();
+    String secondOut = new String(second.getInputStream().readAllBytes());
+    assertEquals(0, second.waitFor(), secondOut);
+    assertEquals(
+        "QITS_GOLDEN_UPDATE=true CGO_ENABLED=1 test -count=1 -run ^" + test + "$ ./internal/contracts\n",
+        Files.readString(log));
+  }
+
   // --- the composed golden-recordings automations (qits-1516) -----------------------------------
 
   private static String composedKind(String kind) {
