@@ -187,16 +187,16 @@
           "site" : "CiRunController.rerunReleaseRequestPhase(RerunReleaseRequestPhaseRequest)"
         },
         {
-          "type" : "eu.wohlben.qits.ci.control.CiEventTriggerService$Evaluation",
-          "kind" : "via",
-          "via" : "eu.wohlben.qits.ci.control.CiRepoRef",
-          "site" : "CiEventTriggerService.evaluate(Arrival, Long, String)"
+          "type" : "eu.wohlben.qits.ci.control.CiEventTriggerService$Arrival",
+          "kind" : "assembler",
+          "via" : null,
+          "site" : "CiPublishReplay.replay(String, String)"
         },
         {
-          "type" : "eu.wohlben.qits.ci.control.CiRepoRef",
-          "kind" : "mapper",
-          "via" : null,
-          "site" : "CiRunService.repoOf(CiRun)"
+          "type" : "eu.wohlben.qits.ci.control.CiEventTriggerService$Evaluation",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.ci.control.CiEventTriggerService$Arrival",
+          "site" : "CiEventTriggerService.evaluate(Arrival)"
         },
         {
           "type" : "eu.wohlben.qits.ci.control.CiRunOrdering$Blocker",
@@ -388,7 +388,7 @@
           "operationId" : "triggerEvent",
           "method" : "POST",
           "path" : "/events/trigger",
-          "dto" : "eu.wohlben.qits.ci.control.CiEventTriggerService$Evaluation",
+          "dto" : "eu.wohlben.qits.ci.control.CiEventTriggerService$Arrival",
           "kind" : "body",
           "cardinality" : "single"
         }
@@ -402,6 +402,18 @@
       "projectionOf" : null,
       "knownGap" : null,
       "dtos" : [
+        {
+          "type" : "eu.wohlben.qits.ci.control.CiEventTriggerService$Arrival",
+          "kind" : "assembler",
+          "via" : null,
+          "site" : "CiPublishReplay.replay(String, String)"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.control.CiEventTriggerService$Evaluation",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.ci.control.CiEventTriggerService$Arrival",
+          "site" : "CiEventTriggerService.evaluate(Arrival)"
+        },
         {
           "type" : "eu.wohlben.qits.ci.control.CiReportBaselines$Baseline",
           "kind" : "assembler",
@@ -438,6 +450,14 @@
           "path" : "/runs/{runId}/reports",
           "dto" : "eu.wohlben.qits.ci.dto.CiReportBaselineDto",
           "kind" : "returns",
+          "cardinality" : "single"
+        },
+        {
+          "operationId" : "triggerEvent",
+          "method" : "POST",
+          "path" : "/events/trigger",
+          "dto" : "eu.wohlben.qits.ci.control.CiEventTriggerService$Arrival",
+          "kind" : "body",
           "cardinality" : "single"
         }
       ]
