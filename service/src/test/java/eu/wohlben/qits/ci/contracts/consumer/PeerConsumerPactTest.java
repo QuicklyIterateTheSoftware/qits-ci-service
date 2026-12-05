@@ -11,20 +11,20 @@ import eu.wohlben.qits.pact.consumer.ConsumerPact;
 import eu.wohlben.qits.pact.consumer.GoldenInteraction;
 import eu.wohlben.qits.pact.consumer.GoldenMasters;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
 
 /**
- * <b>The consumer half of qits-ci's pacts against qits-projects, qits-githost, qits-artifacts and
- * qits-idp</b> (qits-1149): every row of {@link PeerContracts}, its real client against a pact
+ * <b>The consumer half of qits-ci's pacts against qits-projects, qits-githost, qits-artifacts,
+ * qits-idp and qits-system</b> (qits-1149): every row of {@link PeerContracts}, its real client against a pact
  * mock server answering that row's recorded interaction and nothing else, plus each committed pact
  * file and its references. Plain JUnit: every client is a hand-rolled {@code java.net.http} one, and
  * the quarkus-oidc tenant's two framework rows (discovery and JWKS, qits-708) are read here as
  * quarkus-oidc reads them, the discovery {@code issuer} compared by value.
  *
- * <p>A row whose provider state is not recorded is reported skipped, naming the state it needs. The
- * token mint is the one row run elsewhere ({@code IdpTokenMintPactTest}): its client is
+ * <p>A row whose provider state is not recorded fails, naming the state it needs: skipped tests are
+ * not accepted on this platform, so record the state in the provider and pin its golden masters
+ * before the row lands. The token mint is the one row run elsewhere ({@code IdpTokenMintPactTest}): its client is
  * quarkus-oidc-client's, which only exists inside the application.
  */
 class PeerConsumerPactTest {
@@ -37,6 +37,8 @@ class PeerConsumerPactTest {
   Stream<DynamicTest> everyRowIsWhatItsClientAsksAndUnderstands() {
     assertFalse(PeerContracts.ROWS.isEmpty());
     return PeerContracts.ROWS.stream()
+        // The token mint has no call here: IdpTokenMintPactTest runs it, inside the application.
+        .filter(bound -> bound.call() != null)
         .map(
             bound ->
                 DynamicTest.dynamicTest(
@@ -50,11 +52,9 @@ class PeerConsumerPactTest {
                       ConsumerPact pact = PeerContracts.pactOf(bound);
                       for (GoldenInteraction row : bound.rows()) {
                         if (!bound.provider().recorded(row.state(), row.operationId())) {
-                          Assumptions.abort(pact.needs(row));
+                          fail(pact.needs(row));
                         }
                       }
-                      Assumptions.assumeTrue(
-                          bound.call() != null, "run by IdpTokenMintPactTest, inside the application");
                       if (bound.with().isEmpty()) {
                         pact.run(bound.row(), (url, recorded) -> bound.call().run(url, recorded));
                       } else {

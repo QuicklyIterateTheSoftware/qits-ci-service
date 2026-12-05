@@ -29,6 +29,7 @@ contracts:
     qits-githost-service: { packages: [maven] }
     qits-artifacts-service: { packages: [maven] }
     qits-idp-service: { packages: [maven] }
+    qits-system-service: { packages: [maven] }
 userflows: qits-ci
 
 # A SECOND PUBLICATION BESIDE THE IMAGE: `docs/openapi.yml` is this service's API surface, committed

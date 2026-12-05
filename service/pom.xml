@@ -263,6 +263,13 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- qits-system's recorded answers, read by contracts/consumer/ through qits-pact-consumer. -->
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-system-golden-masters</artifactId>
+            <version>${qits.system-golden-masters.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <!-- The shared consumer-pact helper: GoldenMasters, GoldenInteraction, ConsumerPact. -->
             <groupId>eu.wohlben.qits</groupId>
             <artifactId>qits-pact-consumer</artifactId>

@@ -84,17 +84,14 @@ import org.jose4j.jwk.RsaJsonWebKey;
  *   <li><b>qits-system</b> (epic qits-1481): a run's CI lease — {@code createLease}, {@code
  *       getLease}, {@code listLeases} and {@code endLease} ({@code targethost/SystemLeases}), the last
  *       also with {@code ?reason=never-dialled-back} for a run whose daemon never dialled back
- *       (qits-1809). Every row is <b>pending</b> until this repository pins qits-system's golden
- *       masters, which do not record the targets module's states yet; the rows name the states
- *       qits-system-service records on its epic branch ({@code no target}, {@code a queued lease})
- *       and one it is to record ({@code a running CI lease}).
+ *       (qits-1809), in the states {@code no target}, {@code a queued lease} and {@code a running
+ *       CI lease}.
  * </ul>
  *
- * <p><b>A row whose state its provider has not recorded is pending</b>: it stays in the table, is left
- * out of the pact file, and {@code PeerConsumerPactTest} reports it as skipped with {@code needs
- * provider state '<state>' for <operationId> in <provider>}. The day the provider records it, the pact
- * file test fails until {@code -Dgolden.update=true} rewrites the file, and the row is live. An
- * operationId the provider's route does not carry yet is this consumer's proposal.
+ * <p><b>A row whose state its provider has not recorded fails</b> in {@code PeerConsumerPactTest} with
+ * {@code needs provider state '<state>' for <operationId> in <provider>}: skipped tests are not
+ * accepted on this platform. Record the state in the provider first, pin its golden masters here,
+ * then add the row and rewrite the pact file with {@code -Dgolden.update=true}.
  *
  * <p>Requests other than the recorded one are the consumer's own extra headers (the {@code qits}
  * oidc client's bearer, {@code Accept}), which a pact does not bind.
@@ -155,7 +152,7 @@ final class PeerContracts {
    *
    * @param with the rows the same call makes after {@code row}, answered by the same mock server —
    *     a method whose one call is two requests (a listing, then the files it names); each is in the
-   *     pact file like any row, and the call is pending while any of them is
+   *     pact file like any row, and the call fails while any of them is unrecorded
    * @param client the class whose method makes the request
    * @param method that method's name
    */
@@ -729,7 +726,7 @@ final class PeerContracts {
       assertNotNull(key, () -> "an RSA RS256 signing key named by the state's kid in " + keys.getJsonWebKeys());
       assertNotNull(((RsaJsonWebKey) key).getRsaPublicKey().getModulus());
     }));
-    // --- qits-system (epic qits-1481): every row pending until its golden masters are pinned ----
+    // --- qits-system (epic qits-1481) ---------------------------------------------------------
     Trigger lease = Trigger.schedule("CiLeases.request (a queued run's lease)");
     Trigger follow = Trigger.schedule("CiLeases.reconcile");
     rows.add(

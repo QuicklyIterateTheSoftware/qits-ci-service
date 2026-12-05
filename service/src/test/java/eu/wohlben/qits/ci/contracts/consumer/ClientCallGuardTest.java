@@ -32,7 +32,7 @@ import org.junit.jupiter.api.Test;
  * imports an HTTP client — {@code QitsHttpClients}, {@code java.net.http.HttpClient}, {@code
  * OidcClient} or a MicroProfile REST client — is a client of another service, and each of its
  * public instance methods is a call site. Each one must be the {@link PeerContracts.Bound#method} of
- * some row, live or pending, and every row must name a method that exists.
+ * some row, and every row must name a method that exists.
  *
  * <p>So a new client class, or a new public method on one, fails here until it has a row. The calls
  * the framework makes — the quarkus-oidc tenant's discovery and JWKS reads — have no client method
@@ -95,8 +95,8 @@ class ClientCallGuardTest {
     assertEquals(
         Set.of(),
         unbound,
-        "client methods with no row in PeerContracts (add one, pending if the provider has no"
-            + " state for it)");
+        "client methods with no row in PeerContracts (add one; record the provider state first if it has"
+            + " none)");
     assertEquals(Set.of(), stale, "rows naming a client method the code does not have");
   }
 
