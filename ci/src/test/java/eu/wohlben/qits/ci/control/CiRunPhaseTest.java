@@ -11,8 +11,11 @@ import eu.wohlben.qits.ci.control.CiConfigSource.EventTriggerFile;
 import eu.wohlben.qits.ci.entity.CiRun;
 import eu.wohlben.qits.ci.entity.CiRunPhase;
 import eu.wohlben.qits.ci.entity.CiRunStatus;
+import eu.wohlben.qits.ci.entity.CiScmRelease;
 import eu.wohlben.qits.ci.error.ConflictException;
 import eu.wohlben.qits.ci.error.NotFoundException;
+import eu.wohlben.qits.ci.error.UnavailableException;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import java.time.Instant;
@@ -391,6 +394,104 @@ public class CiRunPhaseTest extends CiTestSupport {
             () -> runService.retryReleaseRequestPhase(repoId, REQUEST_ID, CiRunPhase.RELEASE));
 
     assertTrue(refused.getMessage().contains("has no RELEASE run"), refused.getMessage());
+  }
+
+  // --- a publish phase that never ran (qits-3217) --------------------------------------------------
+
+  @Inject CiPublishReplay publishReplay;
+
+  @Test
+  public void aPublishPhaseThatNeverRanIsStartedFromTheReleaseQitsCiRecorded() throws Exception {
+    // qits-landing-app 2026.1205.104121: the SCMRelease was settled with no run, so the request sat
+    // RELEASED with its publish gate PENDING and the rerun door answered "nothing to ask again".
+    deliver(releaseRequest(REQUEST_ID, MERGED));
+    String eventId = recordRelease("qits-phase-target");
+
+    CiRun started = runService.retryReleaseRequestPhase(repoId, REQUEST_ID, CiRunPhase.RELEASE);
+    suiteRunner.awaitIdle();
+    forgetLoadedEntities();
+
+    CiRun publish = runService.requireRun(started.id);
+    assertEquals(CiRunPhase.RELEASE, publish.phase);
+    assertEquals(REQUEST_ID, publish.releaseRequestId);
+    assertEquals(PUBLISH_PATH, publish.configPath);
+    assertEquals(VERSION, publish.branch, "the released tag, exactly as the first evaluation would");
+    assertEquals(RELEASED, publish.commitSha);
+    assertEquals(eventId, publish.triggerEventId, "the release's own event, not a fresh one");
+  }
+
+  @Test
+  public void replayingTheSameReleaseTwiceStartsOneRun() throws Exception {
+    deliver(releaseRequest(REQUEST_ID, MERGED));
+    recordRelease("qits-phase-target");
+
+    CiRun first = publishReplay.replay(repoId, REQUEST_ID).orElseThrow();
+    suiteRunner.awaitIdle();
+    forgetLoadedEntities();
+    CiRun second = publishReplay.replay(repoId, REQUEST_ID).orElseThrow();
+    suiteRunner.awaitIdle();
+    forgetLoadedEntities();
+
+    assertEquals(first.id, second.id, "the original event id makes the replay idempotent");
+    assertEquals(
+        1,
+        runService.runsFor(repoId).stream().filter(run -> run.phase == CiRunPhase.RELEASE).count());
+  }
+
+  @Test
+  public void aReplayedReleaseThatSelectsNoPipelineIsAConflictSayingSo() throws Exception {
+    deliver(releaseRequest(REQUEST_ID, MERGED));
+    // Spelled by the storage id, which the hand-written publish file does not select on.
+    recordRelease(repoId);
+
+    ConflictException refused =
+        assertThrows(
+            ConflictException.class,
+            () -> runService.retryReleaseRequestPhase(repoId, REQUEST_ID, CiRunPhase.RELEASE));
+
+    assertTrue(refused.getMessage().contains("selected no publish pipeline"), refused.getMessage());
+    assertTrue(refused.getMessage().contains(VERSION), refused.getMessage());
+  }
+
+  @Test
+  public void aReplayWhoseDeclarationCannotBeReadIsUnavailable() {
+    fakeConfig.putTriggersUnreachable(repoId, "main");
+    recordRelease(repoId);
+
+    UnavailableException refused =
+        assertThrows(UnavailableException.class, () -> publishReplay.replay(repoId, REQUEST_ID));
+
+    assertTrue(refused.getMessage().contains("stays owed"), refused.getMessage());
+  }
+
+  @Test
+  public void anotherRepositorysReleaseIsNotReplayed() throws Exception {
+    // The request's QA ran in this repository and nowhere else; a caller naming a repository the
+    // request is not about must not start its release, so the old 409 stands.
+    deliver(releaseRequest(REQUEST_ID, MERGED));
+    recordRelease("qits-phase-target");
+
+    assertTrue(publishReplay.replay("phase-elsewhere", REQUEST_ID).isEmpty());
+  }
+
+  /** The fact {@code ScmReleaseListener} writes when the SCMRelease arrives; its event id. */
+  private String recordRelease(String repository) {
+    String eventId = UUID.randomUUID().toString();
+    QuarkusTransaction.requiringNew()
+        .run(
+            () -> {
+              CiScmRelease fact = new CiScmRelease();
+              fact.id = UUID.randomUUID().toString();
+              fact.repoId = repository;
+              fact.version = VERSION;
+              fact.eventId = eventId;
+              fact.occurredAt = Instant.parse("2026-09-16T10:00:00Z");
+              fact.seenAt = Instant.now();
+              fact.releaseRequestId = REQUEST_ID;
+              fact.commitSha = RELEASED;
+              scmReleases.persist(fact);
+            });
+    return eventId;
   }
 
   @Test

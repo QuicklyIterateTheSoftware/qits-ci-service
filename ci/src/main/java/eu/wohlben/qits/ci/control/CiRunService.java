@@ -275,6 +275,9 @@ public class CiRunService {
    */
   @Inject CiEventTriggerService triggerService;
 
+  /** The publish run a release request never got, asked for again by its PUBLISH rerun (qits-3217). */
+  @Inject CiPublishReplay publishReplay;
+
   /**
    * The field a release pipeline's version comes out of. It is the triggering event's payload, read
    * by name — {@code SCMRelease} carries it, and a trigger file declaring artifacts against an event
@@ -4851,8 +4854,16 @@ public class CiRunService {
    *
    * @return the new run, already {@code QUEUED} and announced to the runners
    * @throws NotFoundException this instance has never recorded a run for the repository
-   * @throws ConflictException the phase has no run, its newest run is still going, or that run
+   * <p><b>A publish phase that never ran is asked for, not refused</b> (qits-3217). When the request
+   * has no {@link CiRunPhase#RELEASE} run but qits-ci recorded its release, the release's own {@code
+   * SCMRelease} is evaluated again under its original id ({@link CiPublishReplay}), and the run that
+   * starts is the answer.
+   *
+   * @throws ConflictException the phase has no run (and, for the publish phase, no recorded release
+   *     or a release that declares no publish pipeline), its newest run is still going, or that run
    *     succeeded
+   * @throws UnavailableException a publish phase that never ran could not be started because the
+   *     release's declaration could not be read
    */
   public CiRun retryReleaseRequestPhase(
       String repoId, String releaseRequestId, CiRunPhase phase) {
@@ -4862,26 +4873,33 @@ public class CiRunService {
         retryDeadline())) {
       throw new NotFoundException("No such repository: " + repoId);
     }
-    CiRun newest =
+    Optional<CiRun> found =
         DbRetry.call(
-                "release request phase lookup",
-                () ->
-                    QuarkusTransaction.requiringNew()
-                        .call(
-                            () ->
-                                runs.findNewestForReleaseRequestPhase(
-                                    repoId, releaseRequestId, phase)),
-                retryDeadline())
-            .orElseThrow(
-                () ->
-                    new ConflictException(
-                        "Release request "
-                            + releaseRequestId
-                            + " has no "
-                            + phase
-                            + " run in "
-                            + repoId
-                            + " — there is nothing to ask again until that phase has run once"));
+            "release request phase lookup",
+            () ->
+                QuarkusTransaction.requiringNew()
+                    .call(
+                        () -> runs.findNewestForReleaseRequestPhase(repoId, releaseRequestId, phase)),
+            retryDeadline());
+    if (found.isEmpty() && phase == CiRunPhase.RELEASE) {
+      // A release whose SCMRelease the engine settled with no run (qits-3217): ask about that
+      // release again, under its own event id. The run it starts IS this rerun's answer.
+      Optional<CiRun> replayed = publishReplay.replay(repoId, releaseRequestId);
+      if (replayed.isPresent()) {
+        return replayed.get();
+      }
+    }
+    CiRun newest =
+        found.orElseThrow(
+            () ->
+                new ConflictException(
+                    "Release request "
+                        + releaseRequestId
+                        + " has no "
+                        + phase
+                        + " run in "
+                        + repoId
+                        + " — there is nothing to ask again until that phase has run once"));
     refuseUnaskablePhase(newest, releaseRequestId, phase);
     // Through retry's checks, and on to an accept that re-reads this phase's newest run with that
     // run's row locked (qits-2164): two presses that read the same newest run serialise on its row,

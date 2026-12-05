@@ -44,6 +44,17 @@ public class CiScmReleaseRepository implements PanacheRepositoryBase<CiScmReleas
   }
 
   /**
+   * The release one release request cut, or empty (qits-3217): what a PUBLISH rerun of a request
+   * with no publish run replays. A request cuts one tag, so the newest row is the only one. Which
+   * repository it belongs to is the caller's to check, since the row may spell it either way.
+   */
+  public Optional<CiScmRelease> findByReleaseRequest(String releaseRequestId) {
+    return find("releaseRequestId = ?1 order by occurredAt desc", releaseRequestId)
+        .range(0, 0)
+        .firstResultOptional();
+  }
+
+  /**
    * The recorded fact for one release, or empty — the idempotency read the insert is guarded by.
    *
    * <p>Named rather than a {@code find} overload: Panache's own {@code find(String, Object...)} would
