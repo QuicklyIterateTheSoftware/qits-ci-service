@@ -224,6 +224,114 @@ public class HttpArtifactPresenceTest {
     assertEquals(List.of(), uris);
   }
 
+  // --- go (qits-3197) ----------------------------------------------------------------------------
+
+  @Test
+  public void aGoVersionIsAskedAtItsInfoUnderTheHostedGoproxyInGoSpelling() {
+    body = "{\"Version\":\"v0.20261204.81632\",\"Time\":\"2026-12-04T08:16:32Z\"}";
+
+    Probe probe = presence().probe(CiArtifact.Type.GO, "qits-eventstream-golib", "2026.1204.81632");
+
+    assertEquals(Verdict.PRESENT, probe.verdict(), probe.detail());
+    assertEquals(
+        List.of("/artifacts/go/go/qits.example.test/qits-eventstream-golib/@v/v0.20261204.81632.info"),
+        uris);
+  }
+
+  @Test
+  public void aGoFourOhFourOrFourTenIsAbsentAndAServerErrorInconclusive() {
+    status = 404;
+    assertEquals(
+        Verdict.ABSENT, presence().probe(CiArtifact.Type.GO, "lib", "2026.906.1").verdict());
+    status = 410;
+    assertEquals(
+        Verdict.ABSENT, presence().probe(CiArtifact.Type.GO, "lib", "2026.906.1").verdict());
+    status = 503;
+    Probe failed = presence().probe(CiArtifact.Type.GO, "lib", "2026.906.1");
+    assertEquals(Verdict.INCONCLUSIVE, failed.verdict());
+    assertTrue(failed.detail().contains("503"), failed.detail());
+    assertEquals("/artifacts/go/go/qits.example.test/lib/@v/v0.20260906.1.info", uris.get(0));
+  }
+
+  @Test
+  public void aGoModulePathIsEscapedPerTheModuleProxyProtocol() {
+    presence().probe(CiArtifact.Type.GO, "Team/MyLib", "2026.1204.0");
+    presence().newest(CiArtifact.Type.GO, "Team/MyLib");
+
+    assertEquals(
+        List.of(
+            "/artifacts/go/go/qits.example.test/!team/!my!lib/@v/v0.20261204.0.info",
+            "/artifacts/go/go/qits.example.test/!team/!my!lib/@v/list"),
+        uris);
+  }
+
+  @Test
+  public void theGoSpellingOfACalverPadsTheDateAndNeverTheTime() {
+    assertEquals("v0.20261204.81632", HttpArtifactPresence.goVersionOf("2026.1204.81632"));
+    assertEquals("v0.20260906.1", HttpArtifactPresence.goVersionOf("2026.906.1"));
+    assertEquals("v0.20261204.0", HttpArtifactPresence.goVersionOf("2026.1204.0"));
+    assertEquals(null, HttpArtifactPresence.goVersionOf("2026.1301.1"));
+    assertEquals(null, HttpArtifactPresence.goVersionOf("1.2.3"));
+    assertEquals("2026.1204.81632", HttpArtifactPresence.calverOfGo("v0.20261204.81632"));
+    assertEquals("2026.919.40352", HttpArtifactPresence.calverOfGo("v0.20260919.40352"));
+    assertEquals(null, HttpArtifactPresence.calverOfGo("v1.2.3"));
+    assertEquals(null, HttpArtifactPresence.calverOfGo("v0.0.0-20261204081632-abcdefabcdef"));
+  }
+
+  @Test
+  public void aGoVersionThatIsNotACalverOrAGoModuleWithoutADomainIsInconclusiveWithoutASocket() {
+    assertEquals(
+        Verdict.INCONCLUSIVE, presence().probe(CiArtifact.Type.GO, "lib", "1.2.3").verdict());
+    assertEquals(
+        Verdict.INCONCLUSIVE, presence().probe(CiArtifact.Type.GO, "../lib", "2026.906.1").verdict());
+    assertEquals(
+        Verdict.INCONCLUSIVE, presence().probe(CiArtifact.Type.GO, "/lib", "2026.906.1").verdict());
+    HttpArtifactPresence noDomain = presence();
+    noDomain.domain = Optional.of(" . ");
+    assertEquals(
+        Verdict.INCONCLUSIVE, noDomain.probe(CiArtifact.Type.GO, "lib", "2026.906.1").verdict());
+    noDomain.domain = Optional.empty();
+    assertEquals(Verdict.INCONCLUSIVE, noDomain.newest(CiArtifact.Type.GO, "lib").verdict());
+    assertEquals(List.of(), uris);
+  }
+
+  @Test
+  public void theGoNewestIsTheNewestReleaseOnTheListAnsweredAsItsCalver() {
+    body =
+        "v0.20261204.175030\nv0.20261204.201138\nv0.20261204.81632\nv0.20260919.999999\n"
+            + "v0.0.0-20991231000000-abcdefabcdef\nv1.0.0\n";
+
+    Probe newest = presence().newest(CiArtifact.Type.GO, "qits-eventstream-golib");
+
+    assertEquals(Verdict.PRESENT, newest.verdict(), newest.detail());
+    assertEquals("2026.1204.201138", newest.version());
+    assertEquals(List.of("/artifacts/go/go/qits.example.test/qits-eventstream-golib/@v/list"), uris);
+  }
+
+  @Test
+  public void aGoNewestOfAnUnknownModuleOrAnEmptyListIsAbsentAndAnErrorInconclusive() {
+    status = 404;
+    assertEquals(Verdict.ABSENT, presence().newest(CiArtifact.Type.GO, "lib").verdict());
+    status = 200;
+    body = "";
+    assertEquals(Verdict.ABSENT, presence().newest(CiArtifact.Type.GO, "lib").verdict());
+    body = "v1.0.0\n";
+    assertEquals(Verdict.ABSENT, presence().newest(CiArtifact.Type.GO, "lib").verdict());
+    status = 502;
+    assertEquals(Verdict.INCONCLUSIVE, presence().newest(CiArtifact.Type.GO, "lib").verdict());
+  }
+
+  @Test
+  public void anExplicitOriginCarriesTheGoproxyToo() {
+    HttpArtifactPresence presence = presence();
+    presence.artifactsUrl = Optional.of("http://127.0.0.1:" + port + "/");
+    presence.artifactsMavenRegistryUrl = "http://elsewhere.invalid:1/artifacts/maven/maven";
+    presence.domain = Optional.of(" Example.TEST. ");
+
+    assertEquals(Verdict.PRESENT, presence.probe(CiArtifact.Type.GO, "lib", "2026.906.1").verdict());
+    assertEquals(List.of("/artifacts/go/go/qits.example.test/lib/@v/v0.20260906.1.info"), uris);
+  }
+
   @Test
   public void everyReadPresentsTheQitsBearerWhenThereIsOne() {
     // The store is dialled at its edge host now (qits-1414): each of the three reads carries the
@@ -234,10 +342,18 @@ public class HttpArtifactPresenceTest {
     presence.probe(CiArtifact.Type.MAVEN, "a.b:c", VERSION);
     presence.probe(CiArtifact.Type.NPM, "c", VERSION);
     presence.newest(CiArtifact.Type.MAVEN, "a.b:c");
+    presence.probe(CiArtifact.Type.GO, "lib", VERSION);
+    presence.newest(CiArtifact.Type.GO, "lib");
     presence().probe(CiArtifact.Type.MAVEN, "a.b:c", VERSION);
 
     assertEquals(
-        List.of("Bearer machine-token", "Bearer machine-token", "Bearer machine-token", "null"),
+        List.of(
+            "Bearer machine-token",
+            "Bearer machine-token",
+            "Bearer machine-token",
+            "Bearer machine-token",
+            "Bearer machine-token",
+            "null"),
         authorizations);
   }
 
@@ -245,6 +361,7 @@ public class HttpArtifactPresenceTest {
     HttpArtifactPresence presence = new HttpArtifactPresence();
     presence.artifactsUrl = Optional.empty();
     presence.artifactsMavenRegistryUrl = "http://127.0.0.1:" + port + "/artifacts/maven/maven";
+    presence.domain = Optional.of("example.test");
     presence.clients = QitsHttpClients.of(OpenTelemetry.noop(), null);
     presence.buildClient();
     return presence;

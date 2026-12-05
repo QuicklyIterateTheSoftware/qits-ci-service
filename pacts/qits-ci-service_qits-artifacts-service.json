@@ -424,6 +424,48 @@
         "status": 404
       },
       "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-service",
+            "operationId": "listGoModuleVersions"
+          },
+          "qits-trigger": {
+            "app": "qits-ci-service",
+            "kind": "schedule",
+            "schedule": "ReleaseJoin (is a release's artifact in the store?)"
+          }
+        }
+      },
+      "description": "ReleaseJoin (is a release's artifact in the store?): listGoModuleVersions",
+      "key": "6c4b6cc3",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no go module with the given path",
+          "params": {
+            "module": "qits.localhost/contract-absent-module",
+            "version": "v0.21000101.10101"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "RAW",
+            "expression": "/artifacts/go/go/${module}/@v/list",
+            "type": "ProviderState"
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/go/go/qits.localhost/contract-absent-module/@v/list"
+      },
+      "response": {
+        "status": 404
+      },
+      "type": "Synchronous/HTTP"
     }
   ],
   "metadata": {

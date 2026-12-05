@@ -2310,7 +2310,9 @@ phase.
   trigger parser reads it back, a restart reparses it off the snapshot, and `ReleaseJoin.owe` writes
   it onto the owed row (`ci_release_announcement.publish`, V30). Before announcing such a row the
   join asks the `CiArtifactPresence` port — `service/…/registry/HttpArtifactPresence`, one `GET` of
-  the version's `.pom` or of the npm packument at the origin `HttpImagePins` already derives
+  the version's `.pom`, of the npm packument, or (a `go` entry, qits-3197) of the hosted GOPROXY's
+  `/artifacts/go/go/<escaped qits.<qits.ci.domain>/<name>>/@v/<v0.YYYYMMDD.time>.info` — newest from
+  its `@v/list`, answered back as a calver — at the origin `HttpImagePins` already derives
   (`registry/ArtifactsOrigin`: `qits.artifacts.url`, else the origin of
   `qits.artifacts.maven.registry-url`; no credential, reads are unguarded) — up to three times on an
   inconclusive answer, **outside** the locking transaction. Absent is followed by the newest-version

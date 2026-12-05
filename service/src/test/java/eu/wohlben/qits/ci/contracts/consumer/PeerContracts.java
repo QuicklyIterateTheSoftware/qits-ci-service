@@ -489,6 +489,27 @@ final class PeerContracts {
               assertEquals(Verdict.PRESENT, probe.verdict(), probe.detail());
               assertEquals(recorded.params().get("version"), probe.version());
             }));
+    // The go newest's 404 is pacted; its 200 is not yet: qits-artifacts records @v/list as text/plain,
+    // and qits-pact-consumer can consume only a JSON body (qits-3197). HttpArtifactPresenceTest
+    // holds the list's reading against a fake GOPROXY.
+    rows.add(
+        new Bound(
+            ARTIFACTS,
+            GoldenInteraction.of(
+                releaseJoin, "no go module with the given path", "listGoModuleVersions"),
+            HttpArtifactPresence.class,
+            "newest",
+            (url, recorded) ->
+                assertEquals(
+                    Verdict.ABSENT,
+                    RegistryClients.presence(url)
+                        .newest(
+                            CiArtifact.Type.GO,
+                            recorded
+                                .params()
+                                .get("module")
+                                .replaceFirst("^qits\\.localhost/", ""))
+                        .verdict())));
     rows.add(
         new Bound(
             ARTIFACTS,

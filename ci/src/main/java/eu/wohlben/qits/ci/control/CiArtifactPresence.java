@@ -18,10 +18,13 @@ public interface CiArtifactPresence {
   /**
    * Asks once.
    *
-   * @param type {@link CiArtifact.Type#MAVEN} or {@link CiArtifact.Type#NPM} — the only two types
-   *     that may declare {@code if-changed}; any other is answered {@link Verdict#INCONCLUSIVE}
-   * @param name the declared coordinate — {@code group:artifact} for maven, the package name for npm
-   * @param version the release version
+   * @param type {@link CiArtifact.Type#MAVEN}, {@link CiArtifact.Type#NPM} or {@link
+   *     CiArtifact.Type#GO} — the types the platform uploads, so the only ones that may declare
+   *     {@code if-changed}; any other is answered {@link Verdict#INCONCLUSIVE}
+   * @param name the declared coordinate — {@code group:artifact} for maven, the package name for
+   *     npm, the module path below the platform's prefix for go
+   * @param version the release version, as the calver it was released at (go included: the
+   *     implementation spells it the Go way)
    */
   Probe probe(CiArtifact.Type type, String name, String version);
 
@@ -31,8 +34,9 @@ public interface CiArtifactPresence {
    * {@link Verdict#PRESENT} carries that version in {@link Probe#version}; {@link Verdict#ABSENT}
    * means no version of the name exists at all.
    *
-   * @param type {@link CiArtifact.Type#MAVEN} or {@link CiArtifact.Type#NPM}; any other is answered
-   *     {@link Verdict#INCONCLUSIVE}
+   * @param type {@link CiArtifact.Type#MAVEN}, {@link CiArtifact.Type#NPM} or {@link
+   *     CiArtifact.Type#GO} (whose newest is answered as a calver too); any other is answered {@link
+   *     Verdict#INCONCLUSIVE}
    * @param name the declared coordinate
    */
   Probe newest(CiArtifact.Type type, String name);

@@ -32,6 +32,8 @@ public final class RegistryClients {
     HttpArtifactPresence presence = new HttpArtifactPresence();
     presence.artifactsUrl = Optional.of(artifactsUrl);
     presence.artifactsMavenRegistryUrl = "";
+    // qits-artifacts records its go modules under a clone's prefix, qits.localhost/… (qits-3197).
+    presence.domain = Optional.of("localhost");
     presence.clients = QitsHttpClients.of(OpenTelemetry.noop(), null);
     presence.buildClient();
     return presence;
