@@ -230,26 +230,32 @@ public class CiDaemonBootstrapTokenTest {
   }
 
   /**
-   * qits-3142: while a githost toggle is on, the git helper answers both githosts — reads and
-   * pushes may go to different ones — and still nobody else. Off, only the clone host.
+   * qits-3220: the git helper answers https for any one-label host under the clone host's domain,
+   * toggles on or off, so both githosts answer while they run side by side; nothing else does.
    */
   @Test
   @EnabledOnOs(OS.LINUX)
-  public void theGitHelperAnswersBothGithostsOnlyWhileAToggleIsOn() throws Exception {
+  public void theGitHelperAnswersOneLabelUnderThePlatformDomainAndNothingElse() throws Exception {
     assumeShell();
     String answered = "username=oauth2\npassword=" + TOKEN + "\n\n";
 
-    Map<String, String> off = composedEnv();
-    assertEquals(0, runBootstrap(off).exitCode);
-    assertEquals(answered, gitCredential(off, "https", "githost.qits.example.org"));
-    assertEquals("", gitCredential(off, "https", "githost-go.qits.example.org"));
-
-    Map<String, String> on = SlotFixtures.compose(new CiSlotSpecs.GitHosts(true, false)).env();
-    assertEquals(answered, gitCredential(on, "https", "githost-go.qits.example.org"));
-    assertEquals(answered, gitCredential(on, "https", "githost.qits.example.org"));
-    assertEquals("", gitCredential(on, "https", "evil.example.com"));
-    assertEquals("", gitCredential(on, "https", "qits.example.org"));
-    assertEquals("", gitCredential(on, "ssh", "githost-go.qits.example.org"));
+    assertEquals(0, runBootstrap(composedEnv()).exitCode);
+    // Toggles off (clone from githost) and CI reads on (clone from githost-go): the same answers.
+    for (CiSlotSpecs.GitHosts toggles :
+        List.of(CiSlotSpecs.GitHosts.TODAY, new CiSlotSpecs.GitHosts(true, false))) {
+      Map<String, String> env = SlotFixtures.compose(toggles).env();
+      assertEquals(answered, gitCredential(env, "https", "githost.qits.example.org"), "" + toggles);
+      assertEquals(answered, gitCredential(env, "https", "githost-go.qits.example.org"), "" + toggles);
+      assertEquals("", gitCredential(env, "https", "evil.com"));
+      assertEquals("", gitCredential(env, "https", "a.b.qits.example.org"));
+      assertEquals("", gitCredential(env, "https", "qits.example.org"));
+      assertEquals("", gitCredential(env, "https", ".qits.example.org"));
+      assertEquals("", gitCredential(env, "https", "githost.qits.example.org.evil.com"));
+      assertEquals("", gitCredential(env, "https", "githostqits.example.org"));
+      assertEquals("", gitCredential(env, "https", "evil.qits-example.org"));
+      assertEquals("", gitCredential(env, "http", "githost.qits.example.org"));
+      assertEquals("", gitCredential(env, "ssh", "githost-go.qits.example.org"));
+    }
   }
 
   /**

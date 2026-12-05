@@ -159,13 +159,12 @@ public final class CiSlotSpecs {
         cloneUrl(gitHosts.readsOnGo() ? plane.goGitBaseUrl() : plane.gitBaseUrl(), run.repo()));
     // The githost toggles (qits-3142; remove with qits-3168). Sent only while one is on, so with
     // both off the env is the same as before. QITS_CI_PUSH_URL is where a step pushes (the
-    // writes toggle); QITS_CI_GIT_EXTRA_HOSTS names both githosts, so BOOTSTRAP's git helper
-    // answers each of them while reads and writes may go to different hosts.
+    // writes toggle). BOOTSTRAP's git helper answers every one-label host under the clone host's
+    // domain, so it answers both githosts with no list of them (qits-3220).
     if (gitHosts.any()) {
       env.put(
           "QITS_CI_PUSH_URL",
           cloneUrl(gitHosts.writesOnGo() ? plane.goGitBaseUrl() : plane.gitBaseUrl(), run.repo()));
-      env.put("QITS_CI_GIT_EXTRA_HOSTS", plane.gitHost() + "," + plane.goGitHost());
     }
     env.put("QITS_CI_BRANCH", runScoped.get("QITS_CI_BRANCH"));
     env.put("QITS_CI_SHA", runScoped.get("QITS_CI_SHA"));
