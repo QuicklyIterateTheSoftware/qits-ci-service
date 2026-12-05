@@ -31,9 +31,6 @@ import eu.wohlben.qits.ci.projects.ProjectsClients;
 import eu.wohlben.qits.ci.registry.HttpArtifactPresence;
 import eu.wohlben.qits.ci.registry.HttpImagePins;
 import eu.wohlben.qits.ci.registry.RegistryClients;
-import eu.wohlben.qits.ci.toggles.GithostToggles;
-import eu.wohlben.qits.ci.toggles.HttpGithostToggles;
-import eu.wohlben.qits.ci.toggles.TogglesClients;
 import eu.wohlben.qits.pact.consumer.ConsumerPact;
 import eu.wohlben.qits.pact.consumer.GoldenInteraction;
 import eu.wohlben.qits.pact.consumer.GoldenMasters;
@@ -91,10 +88,6 @@ import org.jose4j.jwk.RsaJsonWebKey;
  *       masters, which do not record the targets module's states yet; the rows name the states
  *       qits-system-service records on its epic branch ({@code no target}, {@code a queued lease})
  *       and one it is to record ({@code a running CI lease}).
- *   <li><b>qits-toggles</b> (qits-3142): the githost switch-over toggles, {@code GET
- *       /toggles/api/toggle/<slug>/boolean} ({@code toggles/HttpGithostToggles}), one row per slug
- *       qits-ci reads, each naming its slug so qits-toggles' retirement run sees it in use. Remove
- *       with the toggles (qits-3168).
  * </ul>
  *
  * <p><b>A row whose state its provider has not recorded is pending</b>: it stays in the table, is left
@@ -116,7 +109,6 @@ final class PeerContracts {
   static final GoldenMasters ARTIFACTS = GoldenMasters.of("qits-artifacts-service", "qits-artifacts");
   static final GoldenMasters IDP = GoldenMasters.of("qits-idp-service", "qits-idp");
   static final GoldenMasters SYSTEM = GoldenMasters.of("qits-system-service", "qits-system");
-  static final GoldenMasters TOGGLES = GoldenMasters.of("qits-toggles-service", "qits-toggles");
 
   /** The client qits-ci commissions as in the idp's recordings: {@code test-broad}. */
   static final String IDP_CLIENT_ID = "test-broad";
@@ -209,8 +201,7 @@ final class PeerContracts {
 
   /** Every provider's pact, of its rows. */
   static final List<ConsumerPact> PACTS =
-      List.of(
-          pact(PROJECTS), pact(GITHOST), pact(ARTIFACTS), pact(IDP), pact(SYSTEM), pact(TOGGLES));
+      List.of(pact(PROJECTS), pact(GITHOST), pact(ARTIFACTS), pact(IDP), pact(SYSTEM));
 
   private PeerContracts() {}
 
@@ -833,39 +824,7 @@ final class PeerContracts {
                     .end(
                         java.util.UUID.fromString(recorded.params().get("leaseId")),
                         SystemLeases.NEVER_DIALLED_BACK)));
-    // --- qits-toggles (qits-3142): the githost switch-over toggles; remove with them, qits-3168 --
-    for (String[] read :
-        List.of(
-            new String[] {GithostToggles.CI_READS, "CiLeases.gitHosts (a lease's clone base)"},
-            new String[] {GithostToggles.API_READS, "HttpGitConfigSource.readBase (a githost read)"},
-            new String[] {GithostToggles.WRITES, "CiLeases.gitHosts (a lease's push base)"})) {
-      String slug = read[0];
-      rows.add(
-          new Bound(
-              TOGGLES,
-              GoldenInteraction.of(
-                      Trigger.schedule(read[1]), "toggle " + slug + " is declared", "getToggleBoolean")
-                  .header("Authorization", "{authorization}")
-                  .consumes("$"),
-              HttpGithostToggles.class,
-              "on",
-              (url, recorded) -> {
-                assertEquals(slug, recorded.params().get("slug"));
-                // The pact binds the recorded bare `false` itself now (qits-3173): a `type`
-                // matcher at `$` with the JSON Content-Type, so the mock answers JSON `false` and
-                // the client's `"true".equals(response.body())` reads that as off, as the
-                // recording does.
-                assertFalse(
-                    TogglesClients.toggles(url, bearerOf(recorded)).on(slug), "the toggle is off");
-              }));
-    }
     return List.copyOf(rows);
-  }
-
-  /** The state's {@code authorization} param without its {@code Bearer } prefix. */
-  private static String bearerOf(Operation recorded) {
-    String authorization = recorded.params().get("authorization");
-    return authorization == null ? null : authorization.replaceFirst("^Bearer ", "");
   }
 
   /** A plain GET of the mock server, as quarkus-oidc's own reads are: 200 and the body. */

@@ -442,9 +442,7 @@ steps:
       push_attempt=1
       while :; do
         push_status=0
-        # $QITS_CI_PUSH_URL is set only while a githost toggle is on (qits-3142; remove with
-        # qits-3168); unset, the push goes where it always went.
-        push_out=$(git push "${QITS_CI_PUSH_URL:-$QITS_CI_REPOSITORY_URL}" "HEAD:refs/heads/$branch" 2>&1) || push_status=$?
+        push_out=$(git push "$QITS_CI_REPOSITORY_URL" "HEAD:refs/heads/$branch" 2>&1) || push_status=$?
         if [ -n "$push_out" ]; then printf '%s\n' "$push_out" >&2; fi
         if [ "$push_status" -eq 0 ]; then
           break

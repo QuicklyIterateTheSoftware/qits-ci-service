@@ -78,12 +78,6 @@ public final class SlotFixtures {
     return CiSlotSpecs.compose(shippedSettings().settings(), plane(), sampleRun(), token());
   }
 
-  /** The sample run's lease spec with the githost toggles at {@code gitHosts} (qits-3142). */
-  public static SystemLeases.LeaseSpec compose(CiSlotSpecs.GitHosts gitHosts) {
-    return CiSlotSpecs.compose(
-        shippedSettings().settings(), plane(), sampleRun(), token(), Optional.empty(), gitHosts);
-  }
-
   /**
    * A {@link TrustAnchors} standing in for the real poller (epic qits-2524, "anchor delivery"):
    * {@code envEntry()}/{@code pem()} answer whatever {@link #held} is, read fresh on every call —

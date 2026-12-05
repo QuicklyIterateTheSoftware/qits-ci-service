@@ -755,11 +755,7 @@ public final class CiAutomationComposer {
     }
     // Plain, never forced. After the first join the fold contains the branch, so a later run on a
     // newer fold is a fast-forward of it.
-    // The push, and the check of what it left, go to $QITS_CI_PUSH_URL, which a lease is given only
-    // while a githost toggle is on (qits-3142; remove with qits-3168); unset, it is the clone url.
-    out.append(
-        "if ! git_net push \"${QITS_CI_PUSH_URL:-$QITS_CI_REPOSITORY_URL}\""
-            + " \"HEAD:refs/heads/$branch\"; then\n");
+    out.append("if ! git_net push \"$QITS_CI_REPOSITORY_URL\" \"HEAD:refs/heads/$branch\"; then\n");
     // Which kind of failure the push was, kept before the fetch below overwrites git_net's words
     // (qits-2512: push_out is the push's own words, read again further down to tell a genuine ref
     // rejection from a host that refused the request by HTTP status).
@@ -777,9 +773,7 @@ public final class CiAutomationComposer {
     out.append("  remote=\n");
     // A push the host did not answer may still have landed, so the same check runs for it - and
     // its own words are shown now (qits-1253): a 503 here used to vanish into /dev/null.
-    out.append(
-        "  if git_net fetch -q \"${QITS_CI_PUSH_URL:-$QITS_CI_REPOSITORY_URL}\""
-            + " \"refs/heads/$branch\"; then\n");
+    out.append("  if git_net fetch -q \"$QITS_CI_REPOSITORY_URL\" \"refs/heads/$branch\"; then\n");
     out.append("    remote=$(git rev-parse --verify -q 'FETCH_HEAD^{commit}' || true)\n");
     out.append("  fi\n");
     out.append("  if [ -n \"$remote\" ] \\\n");

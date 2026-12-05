@@ -362,8 +362,7 @@ public class MaintenanceBumpBranchTest {
 
   /**
    * Every process is isolated from the host's git configuration, credential helpers included, and
-   * from the host's QITS_* variables. In a CI step the host carries QITS_CI_PUSH_URL (the
-   * githost-go-writes toggle), and the script pushes there in preference to the test's remote.
+   * from the host's QITS_* variables, which a CI step sets for its own run.
    */
   private Process start(Path at, Map<String, String> env, String... command) throws Exception {
     ProcessBuilder builder = new ProcessBuilder(command).directory(at.toFile()).redirectErrorStream(true);
