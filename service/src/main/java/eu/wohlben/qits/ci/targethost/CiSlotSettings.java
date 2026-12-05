@@ -112,8 +112,7 @@ public class CiSlotSettings {
    *       exported with the same value.
    *   <li>A git credential helper answering {@code oauth2}/token over https for any one-label host
    *       under the domain of the host {@code $QITS_CI_REPOSITORY_URL} names ({@code
-   *       <label>.qits.<d>}: both githosts while they run side by side, qits-3220; back to the
-   *       clone host alone with qits-3168) and nobody else — git may invoke a helper for any remote
+   *       <label>.qits.<d>}, qits-3220) and nobody else — git may invoke a helper for any remote
    *       in a repository, a repository-authored submodule included, and handing the credential to
    *       an arbitrary host would be an exfiltration vulnerability. The edge reads the password of
    *       git's Basic as a {@code qits_tok_} and introspects it. The same global config raises
@@ -289,13 +288,11 @@ public class CiSlotSettings {
       # Answers https hosts of exactly one label under the platform's domain, <label>.qits.<domain>,
       # and nothing else. The domain is the host this step clones from (the authority of
       # $QITS_CI_REPOSITORY_URL) with its first label removed: githost.qits.<d> gives qits.<d>.
-      # One label, so both githosts answer while they run side by side (githost.qits.<d> and
-      # githost-go.qits.<d>, qits-3220) and a toggle that flips mid-run cannot strand a push. Git
-      # may invoke this helper for any remote in a repository (including a repository-authored
+      # One label only (qits-3220). Git may invoke this helper for any remote in a repository (including a repository-authored
       # submodule), and handing the run's credential to a host outside the platform would be an
       # exfiltration vulnerability: no other suffix, no deeper name, no protocol but https. The
       # edge reads the password of git's Basic as a qits_tok_ and introspects it; the user is a
-      # formality. Back to the clone host alone with qits-3168.
+      # formality.
       [ "$1" = get ] || exit 0
       githost=${QITS_CI_REPOSITORY_URL#*://}
       githost=${githost%%/*}

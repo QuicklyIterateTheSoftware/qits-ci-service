@@ -32,12 +32,6 @@ public class CiSlotAddresses {
   static final String ARTIFACTS_HOST = "registry";
   static final String MIRROR_HOST = "mirror";
   static final String GITHOST_HOST = "githost";
-
-  /**
-   * The Go githost's public name while it runs beside today's githost (qits-3142, epic qits-3133).
-   * Remove with the githost toggles after the cutover (qits-3168).
-   */
-  static final String GITHOST_GO_HOST = "githost-go";
   static final String WORKSPACES_HOST = "workspaces";
 
   /** Where the daemons store serves a pinned binary, under the registry's public name. */
@@ -116,11 +110,6 @@ public class CiSlotAddresses {
     /** The git host's public origin; a repository is {@code <origin>/git/...} under it. */
     public String gitBaseUrl() {
       return origin(GITHOST_HOST);
-    }
-
-    /** The Go githost's base url (qits-3142; remove with qits-3168). */
-    public String goGitBaseUrl() {
-      return origin(GITHOST_GO_HOST);
     }
 
     public String workspacesUrl() {

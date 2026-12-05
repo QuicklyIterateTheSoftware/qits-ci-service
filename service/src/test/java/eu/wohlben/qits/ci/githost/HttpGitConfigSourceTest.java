@@ -174,23 +174,6 @@ public class HttpGitConfigSourceTest {
         source.blobUrl(named, "main", ".config/qits/ci-post-receive.yml"));
   }
 
-  /** qits-3142: config reads go to the Go githost only while githost-go-api-reads is on. */
-  @Test
-  public void configReadsFollowTheApiReadsToggle() {
-    CiRepoRef named = CiRepoRef.of("2f1c9b3e-uuid", "qits", "qits-blobstore");
-    source.githostGoUrl = "https://githost-go.qits.example.org";
-    String today = host.gitHostUrl() + "/git/qits/qits-blobstore/tree/main";
-    assertEquals(today, source.treeUrl(named, "main", ""), "no toggles injected: off");
-    source.toggles = slug -> false;
-    assertEquals(today, source.treeUrl(named, "main", ""), "toggle off, or its read failed");
-    source.toggles = slug -> slug.equals(eu.wohlben.qits.ci.toggles.GithostToggles.CI_READS);
-    assertEquals(today, source.treeUrl(named, "main", ""), "another toggle does not move it");
-    source.toggles = slug -> slug.equals(eu.wohlben.qits.ci.toggles.GithostToggles.API_READS);
-    assertEquals(
-        "https://githost-go.qits.example.org/git/qits/qits-blobstore/tree/main",
-        source.treeUrl(named, "main", ""));
-  }
-
   @Test
   public void aRepositoryWithNoNameKeepsTheIdAddressedUrl() {
     // The compatibility arm: an id-addressed push announces no pair, and such a run reads exactly

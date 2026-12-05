@@ -114,32 +114,6 @@ public final class CiSlotSpecs {
       LeaseRun run,
       IdpCommissioner.CommissionedToken token,
       Optional<Map.Entry<String, String>> trustAnchors) {
-    return compose(settings, plane, run, token, trustAnchors, GitHosts.TODAY);
-  }
-
-  /**
-   * Which githost a lease clones from and pushes to (qits-3142, epic qits-3133): the
-   * githost-go-ci-reads and githost-go-writes toggles, read once when the lease is composed. A lease
-   * keeps them for its whole life; a flip reaches the NEXT lease. Remove with the toggles after the
-   * cutover (qits-3168).
-   */
-  public record GitHosts(boolean readsOnGo, boolean writesOnGo) {
-
-    /** Both toggles off: the env is exactly what it was before the toggles existed. */
-    public static final GitHosts TODAY = new GitHosts(false, false);
-
-    boolean any() {
-      return readsOnGo || writesOnGo;
-    }
-  }
-
-  public static SystemLeases.LeaseSpec compose(
-      Settings settings,
-      CiSlotAddresses.Plane plane,
-      LeaseRun run,
-      IdpCommissioner.CommissionedToken token,
-      Optional<Map.Entry<String, String>> trustAnchors,
-      GitHosts gitHosts) {
     Objects.requireNonNull(token, "a lease is never composed without its run's token");
     // The run-scoped keys, from the one place a Continue's env is made too (epic qits-732), so the
     // two can never drift; laid in at their own positions below. QITS_CI_SHA is the worktree's
@@ -154,18 +128,7 @@ public final class CiSlotSpecs {
     env.put("QITS_CI_DAEMON_BINARY_URL", plane.daemonBinaryUrl(run.daemonBinaryPath()));
     // The version that path ends with: BOOTSTRAP keys the target's daemon cache by it (qits-1809).
     env.put("QITS_CI_DAEMON_VERSION", daemonVersionOf(run.daemonBinaryPath()));
-    env.put(
-        "QITS_CI_REPOSITORY_URL",
-        cloneUrl(gitHosts.readsOnGo() ? plane.goGitBaseUrl() : plane.gitBaseUrl(), run.repo()));
-    // The githost toggles (qits-3142; remove with qits-3168). Sent only while one is on, so with
-    // both off the env is the same as before. QITS_CI_PUSH_URL is where a step pushes (the
-    // writes toggle). BOOTSTRAP's git helper answers every one-label host under the clone host's
-    // domain, so it answers both githosts with no list of them (qits-3220).
-    if (gitHosts.any()) {
-      env.put(
-          "QITS_CI_PUSH_URL",
-          cloneUrl(gitHosts.writesOnGo() ? plane.goGitBaseUrl() : plane.gitBaseUrl(), run.repo()));
-    }
+    env.put("QITS_CI_REPOSITORY_URL", cloneUrl(plane.gitBaseUrl(), run.repo()));
     env.put("QITS_CI_BRANCH", runScoped.get("QITS_CI_BRANCH"));
     env.put("QITS_CI_SHA", runScoped.get("QITS_CI_SHA"));
     // Which run (qits-754; required by the daemon since capability 2: its worktree is

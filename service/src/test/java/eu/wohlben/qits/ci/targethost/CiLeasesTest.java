@@ -113,19 +113,6 @@ class CiLeasesTest {
     leases.shutdown();
   }
 
-  /**
-   * qits-3142: a lease reads the CI-reads and writes toggles when it is composed; no toggles (or a
-   * failed read, which answers false) is today's githost for both.
-   */
-  @Test
-  void aLeaseReadsTheGithostTogglesWhenItIsComposed() {
-    assertEquals(CiSlotSpecs.GitHosts.TODAY, leases.gitHosts());
-    leases.toggles = slug -> slug.equals(eu.wohlben.qits.ci.toggles.GithostToggles.CI_READS);
-    assertEquals(new CiSlotSpecs.GitHosts(true, false), leases.gitHosts());
-    leases.toggles = slug -> slug.equals(eu.wohlben.qits.ci.toggles.GithostToggles.WRITES);
-    assertEquals(new CiSlotSpecs.GitHosts(false, true), leases.gitHosts());
-  }
-
   @Test
   void theSlotImageIsThePinRecordedUnderTheBareTag() {
     // qits-757: a run's pin is keyed by the tag as spelled, with no registry host.

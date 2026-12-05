@@ -7,7 +7,6 @@ import eu.wohlben.qits.ci.control.CiEventTriggerParser;
 import eu.wohlben.qits.ci.control.CiIdentifiers;
 import eu.wohlben.qits.ci.control.CiRepoRef;
 import eu.wohlben.qits.ci.control.CiTriggerScope;
-import eu.wohlben.qits.ci.toggles.GithostToggles;
 import eu.wohlben.qits.http.QitsHttpClients;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -110,13 +109,6 @@ public class HttpGitConfigSource implements CiConfigSource {
 
   @ConfigProperty(name = "qits.ci.git-host-url")
   String gitHostUrl;
-
-  /** The Go githost, read instead while githost-go-api-reads is on (remove with qits-3168). */
-  @ConfigProperty(name = "qits.ci.githost-go-url")
-  String githostGoUrl;
-
-  /** The githost switch-over toggles; off unless injected (remove with qits-3168). */
-  @Inject GithostToggles toggles = GithostToggles.OFF;
 
   @Inject ObjectMapper objectMapper;
   @Inject GitHostBearer gitHostBearer;
@@ -388,7 +380,7 @@ public class HttpGitConfigSource implements CiConfigSource {
    * rather than merely tolerated; post-cutover it goes quiet on its own.
    */
   private String repoUrl(CiRepoRef repo) {
-    String base = readBase().replaceAll("/+$", "") + "/git/";
+    String base = gitHostUrl.replaceAll("/+$", "") + "/git/";
     return repo.named() ? base + repo.projectId() + "/" + repo.name() : base + repo.repoId();
   }
 
@@ -406,19 +398,5 @@ public class HttpGitConfigSource implements CiConfigSource {
    */
   private static String encodeRev(String rev) {
     return rev.replace("/", "%2F");
-  }
-
-  /**
-   * The githost this read goes to, chosen per call: the Go githost while the githost-go-api-reads
-   * toggle is on, today's githost otherwise (qits-3142; remove with the toggles, qits-3168).
-   */
-  String readBase() {
-    if (githostGoUrl != null
-        && !githostGoUrl.isBlank()
-        && toggles != null
-        && toggles.on(GithostToggles.API_READS)) {
-      return githostGoUrl;
-    }
-    return gitHostUrl;
   }
 }

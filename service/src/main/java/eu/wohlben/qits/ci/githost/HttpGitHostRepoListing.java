@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import eu.wohlben.qits.ci.control.CiIdentifiers;
 import eu.wohlben.qits.ci.control.GitHostRepoListing;
-import eu.wohlben.qits.ci.toggles.GithostToggles;
 import eu.wohlben.qits.http.QitsHttpClients;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -84,13 +83,6 @@ public class HttpGitHostRepoListing implements GitHostRepoListing {
 
   @ConfigProperty(name = "qits.ci.git-host-url")
   String gitHostUrl;
-
-  /** The Go githost, read instead while githost-go-api-reads is on (remove with qits-3168). */
-  @ConfigProperty(name = "qits.ci.githost-go-url")
-  String githostGoUrl;
-
-  /** The githost switch-over toggles; off unless injected (remove with qits-3168). */
-  @Inject GithostToggles toggles = GithostToggles.OFF;
 
   @Inject ObjectMapper objectMapper;
   @Inject QitsHttpClients clients;
@@ -213,7 +205,7 @@ public class HttpGitHostRepoListing implements GitHostRepoListing {
 
   /** {@code <base>/git} — the base {@code HttpGitConfigSource} reads content under. */
   String listingUrl() {
-    return readBase().replaceAll("/+$", "") + "/git";
+    return gitHostUrl.replaceAll("/+$", "") + "/git";
   }
 
   private static boolean isHttp(String url) {
@@ -236,19 +228,5 @@ public class HttpGitHostRepoListing implements GitHostRepoListing {
     } catch (RuntimeException notAnId) {
       return false;
     }
-  }
-
-  /**
-   * The githost this read goes to, chosen per call: the Go githost while the githost-go-api-reads
-   * toggle is on, today's githost otherwise (qits-3142; remove with the toggles, qits-3168).
-   */
-  String readBase() {
-    if (githostGoUrl != null
-        && !githostGoUrl.isBlank()
-        && toggles != null
-        && toggles.on(GithostToggles.API_READS)) {
-      return githostGoUrl;
-    }
-    return gitHostUrl;
   }
 }
