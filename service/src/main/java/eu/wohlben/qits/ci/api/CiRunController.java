@@ -1072,7 +1072,14 @@ public class CiRunController {
       responseCode = "409",
       description =
           "That phase has no run yet, its newest run is still going, or it succeeded — a succeeded"
-              + " phase has nothing to ask again")
+              + " phase has nothing to ask again. A RELEASE phase with no run is first asked for"
+              + " from the release's own SCMRelease, and is refused only when qits-ci recorded no"
+              + " release for the request or the release declares no publish pipeline")
+  @APIResponse(
+      responseCode = "503",
+      description =
+          "A RELEASE phase with no run could not be started, because what the release declares"
+              + " could not be read, or a step image's digest could not be resolved; ask again")
   public Response rerunReleaseRequestPhase(RerunReleaseRequestPhaseRequest request) {
     if (request == null) {
       throw new BadRequestException("A repository id, a release request id and a phase are required");
