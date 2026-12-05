@@ -41,6 +41,19 @@
 # consumer version itself with `qits artifacts fetch deployed-pacts`. That is why the QA step keeps
 # `qits-cli: true`. Pinned pact copies do not count.
 #
+# ENTITY DOCS (qits-3182): a service with a database publishes its entity map and ER diagrams in
+# @contracts/<application> as a Java service does, declared with the same two keys:
+#
+#     contracts:
+#       entities: docs/entities.json
+#       database: docs/database/
+#
+# qits-integrations-golib's `entitydocs` writes both from the service's migrations and sqlc models,
+# in tests named TestEntityDiagram and TestEntityExposure. The QA step below runs them with every
+# other test, so a stale file fails QA; the entity-diagram and entity-exposure automations run them
+# in update mode to regenerate the files (their kind files say how). The release's contract-docs
+# call bundles both, as it does for a Java service.
+#
 # A service may also publish Go modules of its own (`- { type: go, name: <module>, path: <dir>,
 # sbom: <dir>/.sbom/sbom.json }`); the release step writes their SBOMs and the platform publishes
 # them, as go-library.yml describes.

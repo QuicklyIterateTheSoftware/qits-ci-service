@@ -39,9 +39,30 @@
 # cannot resolve a sibling module's test-jar in the reactor, which is why this phase is one step
 # further than the classes alone need), and `dependency:build-classpath` lists the jars library
 # entities arrive in.
+#
+# A GO SERVICE is the one exception to "no tests run" (qits-3182). It has no classes to read: its
+# diagrams come from its migrations and sqlc models, written by its own TestEntityDiagram
+# (qits-integrations-golib's entitydocs), so the script runs that one test in update mode. The
+# test, too, reads only the migrations and models, never its output.
 timeout-seconds: 1800
 qits-cli: true
 script: |
+  # A GO SERVICE (qits-3182) has no pom: its own TestEntityDiagram, from qits-integrations-golib's
+  # entitydocs package, writes the diagrams from the migrations and the sqlc models, in update mode.
+  # Only the packages that hold the test run, with CGO on as in go-service's QA step (a package
+  # may link pact-go). A Go repository without the test has nothing that writes the file, which
+  # is a failure, not an empty run.
+  if [ ! -f pom.xml ] && [ -f go.mod ]; then
+    packages=$(grep -rlE --include='*_test.go' '^func TestEntityDiagram\(' . | sed 's#/[^/]*$##' | sort -u)
+    if [ -z "$packages" ]; then
+      echo "a Go repository with no TestEntityDiagram: nothing writes the diagrams (qits-integrations-golib entitydocs)" >&2
+      exit 1
+    fi
+    export CGO_ENABLED=1
+    QITS_GOLDEN_UPDATE=true go test -count=1 -run '^TestEntityDiagram$' $packages
+    exit 0
+  fi
+
   if [ ! -f pom.xml ]; then
     echo "no pom.xml: only JPA/Hibernate entity diagrams are generated today" >&2
     exit 1
