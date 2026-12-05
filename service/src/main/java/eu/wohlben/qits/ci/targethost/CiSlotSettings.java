@@ -110,8 +110,10 @@ public class CiSlotSettings {
    *   <li>{@link #PUBLISH_TOKEN_COMMAND}, which prints the token, raw and on one line, so a recipe
    *       that runs {@code $QITS_PUBLISH_TOKEN_COMMAND} gets it; {@code $QITS_PUBLISH_TOKEN} is
    *       exported with the same value.
-   *   <li>A git credential helper answering {@code oauth2}/token for the host {@code
-   *       $QITS_CI_REPOSITORY_URL} names and nobody else — git may invoke a helper for any remote
+   *   <li>A git credential helper answering {@code oauth2}/token over https for any one-label host
+   *       under the domain of the host {@code $QITS_CI_REPOSITORY_URL} names ({@code
+   *       <label>.qits.<d>}: both githosts while they run side by side, qits-3220; back to the
+   *       clone host alone with qits-3168) and nobody else — git may invoke a helper for any remote
    *       in a repository, a repository-authored submodule included, and handing the credential to
    *       an arbitrary host would be an exfiltration vulnerability. The edge reads the password of
    *       git's Basic as a {@code qits_tok_} and introspects it. The same global config raises
@@ -284,11 +286,16 @@ public class CiSlotSettings {
         chmod 0700 /tmp/qits-publish-token
         cat > /tmp/qits-git-credential <<'EOF'
       #!/bin/sh
-      # Answers only the host this step clones from — the authority of $QITS_CI_REPOSITORY_URL, the
-      # git host's public name. Git may invoke this helper for any remote in a repository (including
-      # a repository-authored submodule), and handing the run's credential to an arbitrary host
-      # would be an exfiltration vulnerability. The edge reads the password of git's Basic as a
-      # qits_tok_ and introspects it; the user is a formality.
+      # Answers https hosts of exactly one label under the platform's domain, <label>.qits.<domain>,
+      # and nothing else. The domain is the host this step clones from (the authority of
+      # $QITS_CI_REPOSITORY_URL) with its first label removed: githost.qits.<d> gives qits.<d>.
+      # One label, so both githosts answer while they run side by side (githost.qits.<d> and
+      # githost-go.qits.<d>, qits-3220) and a toggle that flips mid-run cannot strand a push. Git
+      # may invoke this helper for any remote in a repository (including a repository-authored
+      # submodule), and handing the run's credential to a host outside the platform would be an
+      # exfiltration vulnerability: no other suffix, no deeper name, no protocol but https. The
+      # edge reads the password of git's Basic as a qits_tok_ and introspects it; the user is a
+      # formality. Back to the clone host alone with qits-3168.
       [ "$1" = get ] || exit 0
       githost=${QITS_CI_REPOSITORY_URL#*://}
       githost=${githost%%/*}
@@ -297,15 +304,12 @@ public class CiSlotSettings {
       while IFS= read -r line && [ -n "$line" ]; do
         case "$line" in host=*) host=${line#host=};; protocol=*) protocol=${line#protocol=};; esac
       done
-      # $QITS_CI_GIT_EXTRA_HOSTS is set only while a githost toggle is on (qits-3142; remove with
-      # qits-3168): it names today's githost and the Go githost, which both run until the cutover.
-      known=
-      [ -n "$githost" ] && [ "$host" = "$githost" ] && known=yes
-      if [ -n "$host" ] && [ -n "$QITS_CI_GIT_EXTRA_HOSTS" ]; then
-        case ",$QITS_CI_GIT_EXTRA_HOSTS," in *",$host,"*) known=yes;; esac
-      fi
-      [ -n "$known" ] || exit 0
-      case "$protocol" in http|https) ;; *) exit 0;; esac
+      [ "$protocol" = https ] || exit 0
+      case "$githost" in *.*.*) ;; *) exit 0;; esac
+      suffix=${githost#*.}
+      case "$host" in *".$suffix") ;; *) exit 0;; esac
+      label=${host%".$suffix"}
+      case "$label" in ''|*[!A-Za-z0-9-]*) exit 0;; esac
       [ -n "$QITS_TOKEN" ] || exit 0
       printf 'username=oauth2\\npassword=%s\\n\\n' "$QITS_TOKEN"
       EOF

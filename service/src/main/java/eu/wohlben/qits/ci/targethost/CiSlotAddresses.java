@@ -123,16 +123,6 @@ public class CiSlotAddresses {
       return origin(GITHOST_GO_HOST);
     }
 
-    /** Today's githost's public host, as a git credential request names it. */
-    public String gitHost() {
-      return GITHOST_HOST + "." + PLATFORM_PROJECT + "." + domain;
-    }
-
-    /** The Go githost's public host (qits-3142; remove with qits-3168). */
-    public String goGitHost() {
-      return GITHOST_GO_HOST + "." + PLATFORM_PROJECT + "." + domain;
-    }
-
     public String workspacesUrl() {
       return origin(WORKSPACES_HOST);
     }
