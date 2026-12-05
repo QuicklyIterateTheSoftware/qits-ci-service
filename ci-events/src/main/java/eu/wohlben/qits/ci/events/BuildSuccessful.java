@@ -35,6 +35,12 @@ import java.util.UUID;
  * fields stay because the reader that replaced it — qits-projects' commit ledger, which the release
  * gate reads — has the same addressing problem.
  *
+ * <p><b>{@code projectId} is the project's slug</b>, its logical id (epic qits-2909, qits-2950),
+ * the value the events store files a project's events under. qits-ci translates the project id its
+ * run row holds on the way out; a project it cannot name (qits-projects unreachable or not
+ * configured) goes out as the UUID, which every consumer of this event reads as well. Events
+ * published before qits-2950 carry the UUID.
+ *
  * <p>{@code imageDigest}, {@code projectId} and {@code repoName} are nullable — a pipeline that runs
  * tests and publishes nothing is an ordinary green build, and an id-addressed push announces no name
  * — and a null field is omitted from the canonical payload rather than written as an explicit null,

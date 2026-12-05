@@ -4,6 +4,7 @@ import eu.wohlben.qits.ci.control.RunAnnouncer;
 import eu.wohlben.qits.ci.events.BuildFailed;
 import eu.wohlben.qits.ci.events.BuildStatusChanged;
 import eu.wohlben.qits.ci.events.BuildSuccessful;
+import eu.wohlben.qits.ci.projects.ProjectSlugs;
 import eu.wohlben.qits.eventstream.QitsEventBus;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -66,6 +67,11 @@ import java.time.Instant;
  * and {@code CanonicalJson}'s NON_NULL inclusion leaves the key out entirely: such a build's payload
  * is byte-identical to what it was before the component existed.
  *
+ * <p><b>{@code projectId} is the one component that is translated</b> (epic qits-2909, qits-2950):
+ * the run row holds the project as the catalogue named it, mostly its UUID, and every event names
+ * a project by its logical id, the slug. {@link ProjectSlugs} turns the one into the other; a
+ * project it cannot name goes out as it arrived, which every consumer reads too.
+ *
  * <p>There was one component this class did not pass through, {@code gating}, mapped by a private
  * {@code wireGating} onto a null-means-gating convention. Both went with the concept (ticket
  * 9441bc6e): every step of a pipeline gates and a run's verdict is its outcome, so there is nothing
@@ -75,6 +81,7 @@ import java.time.Instant;
 public class BuildAnnouncer implements RunAnnouncer {
 
   @Inject QitsEventBus bus;
+  @Inject ProjectSlugs projects;
 
   @Override
   public void onRunSucceeded(
@@ -92,8 +99,8 @@ public class BuildAnnouncer implements RunAnnouncer {
       String triggerEventId) {
     bus.publish(
         new BuildSuccessful(
-            runId, retryOfRunId, repoId, projectId, repoName, branch, commitSha, null, phase,
-            releaseRequestId, releaseRequestQualifiedId, finishedAt),
+            runId, retryOfRunId, repoId, projects.logicalId(projectId), repoName, branch,
+            commitSha, null, phase, releaseRequestId, releaseRequestQualifiedId, finishedAt),
         CausingEvent.parentOf(triggerEventId, runId));
   }
 
@@ -114,8 +121,8 @@ public class BuildAnnouncer implements RunAnnouncer {
       String triggerEventId) {
     bus.publish(
         new BuildFailed(
-            runId, retryOfRunId, repoId, projectId, repoName, branch, commitSha, phase,
-            releaseRequestId, releaseRequestQualifiedId, outcome, finishedAt),
+            runId, retryOfRunId, repoId, projects.logicalId(projectId), repoName, branch,
+            commitSha, phase, releaseRequestId, releaseRequestQualifiedId, outcome, finishedAt),
         CausingEvent.parentOf(triggerEventId, runId));
   }
 
@@ -136,7 +143,8 @@ public class BuildAnnouncer implements RunAnnouncer {
       String triggerEventId) {
     bus.publish(
         new BuildStatusChanged(
-            runId, repoId, projectId, repoName, branch, commitSha, phase, releaseRequestId,
+            runId, repoId, projects.logicalId(projectId), repoName, branch, commitSha, phase,
+            releaseRequestId,
             releaseRequestQualifiedId, status, previousStatus, occurredAt),
         CausingEvent.parentOf(triggerEventId, runId));
   }

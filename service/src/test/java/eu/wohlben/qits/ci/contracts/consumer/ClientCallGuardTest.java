@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import eu.wohlben.qits.ci.contracts.GoldenFiles;
 import eu.wohlben.qits.ci.idp.IdpCommissioner;
+import eu.wohlben.qits.ci.projects.HttpProjectListing;
 import eu.wohlben.qits.ci.projects.HttpProjectsReleaseRequestListing;
 import eu.wohlben.qits.ci.projects.HttpProjectsRepoListing;
 import java.io.IOException;
@@ -59,6 +60,8 @@ class ClientCallGuardTest {
           HttpProjectsRepoListing.class, Set.of("configured"),
           // the same key, for the release requests the pact parity check reads (qits-2604)
           HttpProjectsReleaseRequestListing.class, Set.of("configured"),
+          // the same key, for the project list whose slugs the events name (qits-2950)
+          HttpProjectListing.class, Set.of("configured"),
           // reads whether the qits oidc client and its credential are configured
           IdpCommissioner.class, Set.of("enabled"));
 

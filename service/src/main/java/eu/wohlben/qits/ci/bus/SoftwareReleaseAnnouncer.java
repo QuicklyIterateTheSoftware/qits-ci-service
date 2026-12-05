@@ -2,6 +2,7 @@ package eu.wohlben.qits.ci.bus;
 
 import eu.wohlben.qits.ci.control.ReleaseAnnouncer;
 import eu.wohlben.qits.ci.events.SoftwareRelease;
+import eu.wohlben.qits.ci.projects.ProjectSlugs;
 import eu.wohlben.qits.eventstream.QitsEventBus;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -29,6 +30,9 @@ import java.time.Instant;
  * projectId} and {@code repoName}, which no consumer could have derived from this event at all —
  * and which together are the only address a deploy consumer can read a released repository's files
  * at, since the id-addressed scheme is refused to everyone but qits-projects.
+ *
+ * <p><b>{@code projectId} is the project's slug</b> (epic qits-2909, qits-2950), translated from the
+ * run row's id by {@link ProjectSlugs}; a project it cannot name goes out as it arrived.
  *
  * <p><b>{@code priority} is handed on exactly as it arrived and is read nowhere in between.</b> The
  * value is a release request's effective priority, declared in qits-projects, carried on {@code
@@ -59,6 +63,7 @@ import java.time.Instant;
 public class SoftwareReleaseAnnouncer implements ReleaseAnnouncer {
 
   @Inject QitsEventBus bus;
+  @Inject ProjectSlugs projects;
 
   @Override
   public void onArtifactPublished(
@@ -78,7 +83,7 @@ public class SoftwareReleaseAnnouncer implements ReleaseAnnouncer {
     bus.publish(
         new SoftwareRelease(
             repoId,
-            projectId,
+            projects.logicalId(projectId),
             repoId,
             repoName,
             version,

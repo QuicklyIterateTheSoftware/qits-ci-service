@@ -24,6 +24,7 @@ import eu.wohlben.qits.ci.idp.IdpClients;
 import eu.wohlben.qits.ci.idp.IdpCommissioner;
 import eu.wohlben.qits.ci.targethost.SystemLeases;
 import eu.wohlben.qits.ci.targethost.SystemLeasesClients;
+import eu.wohlben.qits.ci.projects.HttpProjectListing;
 import eu.wohlben.qits.ci.projects.HttpProjectsReleaseRequestListing;
 import eu.wohlben.qits.ci.projects.HttpProjectsRepoListing;
 import eu.wohlben.qits.ci.projects.ProjectsClients;
@@ -63,7 +64,9 @@ import org.jose4j.jwk.RsaJsonWebKey;
  *       ({@code projects/HttpProjectsRepoListing}); and a repository's release requests, {@code GET
  *       /projects/api/repositories/{repoId}/release-requests} ({@code
  *       projects/HttpProjectsReleaseRequestListing}), which the pact parity check reads for its
- *       counterpart's open folds (qits-2604).
+ *       counterpart's open folds (qits-2604); and the project list, {@code GET
+ *       /projects/api/projects} ({@code projects/HttpProjectListing}), whose slugs the build and
+ *       release events name a project by (qits-2950).
  *   <li><b>qits-githost</b>: the storage listing {@code GET /git} ({@code
  *       githost/HttpGitHostRepoListing}, read only while qits-projects is not configured), and the
  *       content reads of {@code githost/HttpGitConfigSource}: a commit's root tree (is the commit
@@ -274,6 +277,31 @@ final class PeerContracts {
               assertTrue(
                   CiReleaseRequestListing.OPEN_STATES.contains(request.state()), request.state());
               assertEquals(recorded.params().get("mergedSha"), request.mergedSha());
+            }));
+
+    // The project list, read for each project's slug: the build and release events name a project
+    // by it (epic qits-2909, qits-2950). Only the id and the slug are consumed.
+    rows.add(
+        new Bound(
+            PROJECTS,
+            GoldenInteraction.of(
+                    Trigger.schedule(
+                        "ProjectSlugs.logicalId (the slug a build or release event names its"
+                            + " project by)"),
+                    "two projects exist",
+                    "listProjects")
+                .consumes("entries[].project.id", "entries[].project.slug"),
+            HttpProjectListing.class,
+            "slugsById",
+            (url, recorded) -> {
+              Map<String, String> slugs = ProjectsClients.projectListing(url).slugsById();
+              assertNotNull(slugs, "the project list was read");
+              assertFalse(slugs.isEmpty(), "the list names a project");
+              slugs.forEach(
+                  (id, slug) -> {
+                    assertTrue(id.matches("[0-9a-f-]{36}"), id + " is a project id");
+                    assertFalse(slug.isBlank(), id + " has a slug");
+                  });
             }));
 
     // --- qits-githost -------------------------------------------------------------------------

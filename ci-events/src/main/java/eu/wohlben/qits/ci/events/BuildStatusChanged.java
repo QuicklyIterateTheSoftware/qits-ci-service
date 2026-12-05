@@ -71,8 +71,8 @@ import java.util.UUID;
  * <p>The remaining field conventions are {@link BuildSuccessful}'s, argued there at length and only
  * named here: {@code eventId} is generated when absent, final once set, and travels in the envelope
  * rather than the payload; {@code repoId} is the storage id and is always set, while {@code
- * projectId} and {@code repoName} are the public {@code (project, name)} pair and ride together or
- * not at all; and every null field is omitted from the canonical payload rather than written as an
+ * projectId} (the project's slug, qits-2950) and {@code repoName} are the public {@code (project,
+ * name)} pair and ride together or not at all; and every null field is omitted from the canonical payload rather than written as an
  * explicit null. There is no {@code gating}, and {@link BuildSuccessful} says why: every step of a
  * pipeline gates, so a run's verdict is its outcome (ticket 9441bc6e).
  */

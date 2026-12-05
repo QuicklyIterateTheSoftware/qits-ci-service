@@ -6,7 +6,8 @@ import io.opentelemetry.api.OpenTelemetry;
 import java.util.Optional;
 
 /**
- * {@link HttpProjectsRepoListing} and {@link HttpProjectsReleaseRequestListing} wired by hand
+ * {@link HttpProjectsRepoListing}, {@link HttpProjectsReleaseRequestListing} and {@link
+ * HttpProjectListing} wired by hand
  * against one base url, for tests outside this package — the consumer pacts (qits-1149) point them
  * at a pact mock server.
  */
@@ -43,5 +44,20 @@ public final class ProjectsClients {
   /** {@link #releaseRequestListing(String, String)} with a bearer every pact row may present. */
   public static HttpProjectsReleaseRequestListing releaseRequestListing(String projectsUrl) {
     return releaseRequestListing(projectsUrl, "machine-token");
+  }
+
+  public static HttpProjectListing projectListing(String projectsUrl, String bearer) {
+    HttpProjectListing listing = new HttpProjectListing();
+    listing.projectsUrl = Optional.ofNullable(projectsUrl);
+    listing.objectMapper = new ObjectMapper();
+    listing.gitHostBearer = () -> Optional.ofNullable(bearer);
+    listing.clients = QitsHttpClients.of(OpenTelemetry.noop(), null);
+    listing.buildClient();
+    return listing;
+  }
+
+  /** {@link #projectListing(String, String)} with a bearer every pact row may present. */
+  public static HttpProjectListing projectListing(String projectsUrl) {
+    return projectListing(projectsUrl, "machine-token");
   }
 }

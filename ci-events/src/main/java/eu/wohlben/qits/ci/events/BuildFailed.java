@@ -20,7 +20,8 @@ import java.util.UUID;
  * <p>The field conventions are {@link BuildSuccessful}'s, stated there at length and only named
  * here: {@code occurredAt} is {@code finishedAt}; {@code eventId} is generated when absent, final
  * once set, and travels in the envelope rather than the payload; {@code repoId} is the storage id
- * and always set, while {@code projectId} and {@code repoName} ride together when the announcing
+ * and always set, while {@code projectId} (the project's slug, qits-2950) and {@code repoName}
+ * ride together when the announcing
  * push arrived name-addressed and are omitted from the canonical payload when it did not. There is
  * no {@code imageDigest}: a failed run published nothing worth naming. There is no {@code gating}
  * either, and {@link BuildSuccessful} says why: every step of a pipeline gates, so a red run is a

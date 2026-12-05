@@ -36,8 +36,9 @@ import java.util.UUID;
  *       platform spells it with — {@code repository} is kept exactly as it is, because every
  *       committed selection and every existing consumer reads it, and a field whose meaning depends
  *       on who is reading it is worth less than two fields that each mean one thing.
- *   <li>{@code projectId} is the owning project as qits-projects names it, and it is the genuinely
- *       new fact. <b>Nullable</b>: a run of a repository the candidate listing answered id-addressed
+ *   <li>{@code projectId} is the owning project by its logical id, the slug (epic qits-2909,
+ *       qits-2950; the UUID on events published before it, and on one whose project qits-ci could
+ *       not name), and it is the genuinely new fact. <b>Nullable</b>: a run of a repository the candidate listing answered id-addressed
  *       carries none, and {@code CanonicalJson}'s {@code NON_NULL} inclusion then leaves the key out
  *       of the payload entirely rather than writing a null. A consumer that needs it must treat
  *       absence as "ask somebody", never as an id.
