@@ -817,13 +817,16 @@ final class PeerContracts {
               TOGGLES,
               GoldenInteraction.of(
                       Trigger.schedule(read[1]), "toggle " + slug + " is declared", "getToggleBoolean")
-                  .header("Authorization", "{authorization}"),
+                  .header("Authorization", "{authorization}")
+                  .consumes("$"),
               HttpGithostToggles.class,
               "on",
               (url, recorded) -> {
                 assertEquals(slug, recorded.params().get("slug"));
-                // Status only: the helper names no bare JSON boolean, so the mock answers no body,
-                // and anything but `true` reads as off, as the recorded `false` does.
+                // The pact binds the recorded bare `false` itself now (qits-3173): a `type`
+                // matcher at `$` with the JSON Content-Type, so the mock answers JSON `false` and
+                // the client's `"true".equals(response.body())` reads that as off, as the
+                // recording does.
                 assertFalse(
                     TogglesClients.toggles(url, bearerOf(recorded)).on(slug), "the toggle is off");
               }));
