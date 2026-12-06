@@ -34,6 +34,7 @@ steps:
       # qits-ci: every npm lockfile here resolves from the platform's two registries (qits-731).
       set -eu
       : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no lockfile origin can be checked}"
+      # The COMMITTED origins, never $QITS_NPM_*: those are where this step reads (qits-3004).
       registry="https://registry.qits.$QITS_DOMAIN/"
       mirror="https://mirror.qits.$QITS_DOMAIN/"
       find . \( -name target -o -name node_modules -o -name .git \) -prune -o -name package-lock.json -print | {
@@ -555,7 +556,9 @@ steps:
       # THE DOMAIN IS A BUILD ARG AND THE TOKEN IS A SECRET, and that split is the contract the
       # header states: an origin is not a credential and the build needs it in an `ARG`; a credential
       # in a build arg is written into the image history, where anyone who pulls the image reads it.
-      # The two npm urls ride beside the domain for the Dockerfiles that still read them.
+      # The four READ urls ride beside the domain: the step's own, which the runner may have pointed
+      # at its node's mirror (qits-3004). The push target is not one of them — `$ref` stays on
+      # registry.qits.$QITS_DOMAIN, because a write never goes through the node's mirror.
       #
       # The Maven pair java-service passes is DROPPED — there is no Maven in an `-app` — and so is
       # the .gitmodules walk and the per-webui npm build: an `-app` has no webui submodule and builds
@@ -563,8 +566,10 @@ steps:
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
-        --opt build-arg:QITS_NPM_REGISTRY_URL="https://registry.qits.$qits_domain/artifacts/npm/npm/" \
-        --opt build-arg:QITS_NPM_PROXY_URL="https://mirror.qits.$qits_domain/npm/npmjs/" \
+        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+        --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+        --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
         --secret id=qits-npm-token,src=/tmp/qits-npm-token \
         --output "type=image,name=$ref,push=true"
 
@@ -580,7 +585,7 @@ steps:
       # It reads the lockfile rather than an installed tree, which is why the step needs no `npm ci`
       # — the install happens inside the Dockerfile.
       mkdir -p .sbom
-      npm exec --yes --registry "https://mirror.qits.$qits_domain/npm/npmjs/" -- \
+      npm exec --yes --registry "${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" -- \
         @cyclonedx/cdxgen@11.2.7 --spec-version 1.6 -o .sbom/sbom.json .
 
       # --- the source maps (qits-2765) ----------------------------------------------------------------
@@ -609,8 +614,10 @@ steps:
           --local context=. --local dockerfile=docker \
           --opt target=sourcemaps \
           --opt build-arg:QITS_DOMAIN="$qits_domain" \
-          --opt build-arg:QITS_NPM_REGISTRY_URL="https://registry.qits.$qits_domain/artifacts/npm/npm/" \
-          --opt build-arg:QITS_NPM_PROXY_URL="https://mirror.qits.$qits_domain/npm/npmjs/" \
+          --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+          --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+          --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+          --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
           --secret id=qits-npm-token,src=/tmp/qits-npm-token \
           --output type=local,dest=.qits-sourcemaps
         if ! find .qits-sourcemaps -type f -name '*.map' | grep -q .; then

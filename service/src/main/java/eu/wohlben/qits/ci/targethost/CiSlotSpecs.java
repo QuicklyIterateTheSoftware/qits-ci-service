@@ -146,6 +146,11 @@ public final class CiSlotSpecs {
     env.put("QITS_DOMAIN", plane.domain());
     env.put("QITS_MAVEN_REPOSITORY_URL", plane.mavenRepositoryUrl());
     env.put("QITS_MAVEN_CENTRAL_URL", plane.mavenCentralUrl());
+    // The two npm READ urls, sent again (qits-3004): the node's runner may override all five read
+    // urls here (these, the maven pair and GOPROXY) with its node mirror's, so a recipe can no
+    // longer derive them from QITS_DOMAIN. Publishing never reads any of the five.
+    env.put("QITS_NPM_REGISTRY_URL", plane.npmRegistryUrl());
+    env.put("QITS_NPM_PROXY_URL", plane.npmProxyUrl());
     // Go (epic qits-3101): the platform's own modules are in no public checksum database, so go
     // skips it for them alone. GOPROXY is the registry, then the mirror (qits-3107).
     env.put("GONOSUMDB", plane.goModulePrefix());

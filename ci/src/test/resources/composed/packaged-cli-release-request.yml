@@ -32,6 +32,7 @@ steps:
       # qits-ci: every npm lockfile here resolves from the platform's two registries (qits-731).
       set -eu
       : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no lockfile origin can be checked}"
+      # The COMMITTED origins, never $QITS_NPM_*: those are where this step reads (qits-3004).
       registry="https://registry.qits.$QITS_DOMAIN/"
       mirror="https://mirror.qits.$QITS_DOMAIN/"
       find . \( -name target -o -name node_modules -o -name .git \) -prune -o -name package-lock.json -print | {
@@ -401,8 +402,9 @@ steps:
       # .qits-maven-settings.xml reads both as ${env.QITS_MAVEN_CENTRAL_URL} and
       # ${env.QITS_MAVEN_REPOSITORY_URL}. A pom with no qits dependency never dials it.
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
-      export QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central"
-      export QITS_MAVEN_REPOSITORY_URL="https://registry.qits.$qits_domain/artifacts/maven/maven"
+      # READS take the lease's value: the runner may point it at its node's mirror (qits-3004).
+      export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+      export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
 
       # THE REACTOR'S POMS (qits-1887): the root pom.xml and every pom it declares as a module,
       # walked down, printed one path per line. Not every pom.xml in the tree: a repository keeps
@@ -621,6 +623,7 @@ steps:
       # qits-ci: every npm lockfile here resolves from the platform's two registries (qits-731).
       set -eu
       : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no lockfile origin can be checked}"
+      # The COMMITTED origins, never $QITS_NPM_*: those are where this step reads (qits-3004).
       registry="https://registry.qits.$QITS_DOMAIN/"
       mirror="https://mirror.qits.$QITS_DOMAIN/"
       find . \( -name target -o -name node_modules -o -name .git \) -prune -o -name package-lock.json -print | {

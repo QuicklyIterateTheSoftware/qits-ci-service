@@ -327,19 +327,27 @@ public class PackagedReleaseArchetypesTest {
                   what + " fetches in a script that never reads the run's token");
             }
             if (command.contains("buildctl build")) {
+              // Every image build hands all four READ urls since qits-3004, whichever stores its
+              // Dockerfile uses (an undeclared build arg is ignored), so a build is held to the
+              // credential of the family it actually builds with: the maven secret pair, or the npm
+              // token. Each counter still counts the builds that pass that family's urls.
+              boolean mavenCredential =
+                  command.contains("--secret id=qits-client-id,src=/tmp/qits-client-id")
+                      && command.contains(
+                          "--secret id=qits-client-secret,src=/tmp/qits-client-secret");
+              boolean npmCredential =
+                  command.contains("--secret id=qits-npm-token,src=/tmp/qits-npm-token")
+                      && code.contains("QITS_PUBLISH_TOKEN_COMMAND");
               if (command.contains("build-arg:QITS_MAVEN_")) {
                 mavenBuilds++;
                 assertTrue(
-                    command.contains("--secret id=qits-client-id,src=/tmp/qits-client-id")
-                        && command.contains(
-                            "--secret id=qits-client-secret,src=/tmp/qits-client-secret"),
+                    mavenCredential || npmCredential,
                     what + " builds against the maven stores with no credential: " + command);
               }
               if (command.contains("build-arg:QITS_NPM_")) {
                 npmBuilds++;
                 assertTrue(
-                    command.contains("--secret id=qits-npm-token,src=/tmp/qits-npm-token")
-                        && code.contains("QITS_PUBLISH_TOKEN_COMMAND"),
+                    mavenCredential || npmCredential,
                     what + " builds against the npm stores with no credential: " + command);
               }
               if (command.contains("build-arg:MUSL_URL")) {

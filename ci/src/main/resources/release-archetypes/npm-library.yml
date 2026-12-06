@@ -103,6 +103,11 @@ release-request:
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
       npm_hosted_url="https://registry.qits.$qits_domain/artifacts/npm/npm/"
       npm_proxy_url="https://mirror.qits.$qits_domain/npm/npmjs/"
+      # THE REGISTRY LINES READ THE LEASE'S VALUES (qits-3004): the runner may point both at its
+      # node's mirror, which needs no token. The `_authToken` lines stay keyed by the platform urls
+      # above, so no bearer is ever written for the node's mirror, and nothing publishes through it.
+      npm_read_hosted_url=${QITS_NPM_REGISTRY_URL:-$npm_hosted_url}
+      npm_read_proxy_url=${QITS_NPM_PROXY_URL:-$npm_proxy_url}
       #
       # `_authToken` IS THE HOOK because it is the only one npm offers: npm sends it as
       # `Authorization: Bearer <value>`, which is what a publish into qits-artifacts is identified
@@ -133,7 +138,7 @@ release-request:
         _npmrc_token=$(mint_publish_token)
         ( umask 077
           printf 'registry=%s\n@qits:registry=%s\n' \
-            "$npm_proxy_url" "$npm_hosted_url" > ~/.npmrc
+            "$npm_read_proxy_url" "$npm_read_hosted_url" > ~/.npmrc
           if [ -n "$_npmrc_token" ]; then
             printf '%s:_authToken=%s\n%s:_authToken=%s\n' \
               "${npm_hosted_url#*:}" "$_npmrc_token" \
@@ -270,6 +275,8 @@ release:
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
       npm_hosted_url="https://registry.qits.$qits_domain/artifacts/npm/npm/"
       npm_proxy_url="https://mirror.qits.$qits_domain/npm/npmjs/"
+      npm_read_hosted_url=${QITS_NPM_REGISTRY_URL:-$npm_hosted_url}
+      npm_read_proxy_url=${QITS_NPM_PROXY_URL:-$npm_proxy_url}
       mint_publish_token() {
         [ -n "${QITS_PUBLISH_TOKEN_COMMAND:-}" ] || return 0
         command -v "$QITS_PUBLISH_TOKEN_COMMAND" >/dev/null 2>&1 || return 0
@@ -280,7 +287,7 @@ release:
         _npmrc_token=$(mint_publish_token)
         ( umask 077
           printf 'registry=%s\n@qits:registry=%s\n' \
-            "$npm_proxy_url" "$npm_hosted_url" > ~/.npmrc
+            "$npm_read_proxy_url" "$npm_read_hosted_url" > ~/.npmrc
           if [ -n "$_npmrc_token" ]; then
             printf '%s:_authToken=%s\n%s:_authToken=%s\n' \
               "${npm_hosted_url#*:}" "$_npmrc_token" \
@@ -339,7 +346,7 @@ release:
       # cyclonedx-npm reads `package-lock.json` only — there is no flag that changes that. It comes
       # through the mirror like every other package; `--registry` explicitly, because `npm exec`
       # resolves the tool itself and the `@qits:` line in ~/.npmrc covers only that scope.
-      npm exec --yes --registry "$npm_proxy_url" -- \
+      npm exec --yes --registry "$npm_read_proxy_url" -- \
         @cyclonedx/cdxgen@11.2.7 -t pnpm --spec-version 1.6 -o sbom.json .
 
       # THE WORKBENCH, AS THE SECOND DECLARED ARTIFACT — same tree, same version, same run. Built

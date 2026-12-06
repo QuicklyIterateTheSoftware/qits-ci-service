@@ -2285,6 +2285,11 @@ public final class CiReleaseComposer {
    * a {@code resolved} URL outside {@code https://registry.qits.$QITS_DOMAIN/} and {@code
    * https://mirror.qits.$QITS_DOMAIN/}.
    *
+   * <p><b>Always the platform's origins, never {@code $QITS_NPM_REGISTRY_URL}/{@code
+   * $QITS_NPM_PROXY_URL}</b> (qits-3004): those two are where a step READS, and the node's runner
+   * may point them at its node's mirror; a lockfile is committed content, and what it may name is
+   * the platform's public names whatever node the step runs on.
+   *
    * <p><b>{@code find}, not {@code git ls-files}</b>, because a submodule's files are not tracked by
    * the repository that holds the gitlink: a lockfile under {@code service/src/main/webui} is in the
    * tree once the submodule is materialised and in no index the parent can list. {@code
@@ -2314,6 +2319,7 @@ public final class CiReleaseComposer {
         # qits-ci: every npm lockfile here resolves from the platform's two registries (qits-731).
         set -eu
         : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no lockfile origin can be checked}"
+        # The COMMITTED origins, never $QITS_NPM_*: those are where this step reads (qits-3004).
         registry="https://registry.qits.$QITS_DOMAIN/"
         mirror="https://mirror.qits.$QITS_DOMAIN/"
         find . \\( -name target -o -name node_modules -o -name .git \\) -prune -o -name package-lock.json -print | {

@@ -546,6 +546,8 @@ script: |
         # THE TWO NPM ROOTS ARE CODE (qits-731): the hosted @qits scope and the npmjs cache are
         # constant paths under registry.qits.<domain> and mirror.qits.<domain>, and the
         # platform's public domain is the one input. The composed prelude has demanded it.
+        # NOT $QITS_NPM_REGISTRY_URL/$QITS_NPM_PROXY_URL (qits-3004): this install WRITES the lock,
+        # and a node mirror's address must never land in a committed `resolved`.
         registry_origin="https://registry.qits.$QITS_DOMAIN"
         mirror_origin="https://mirror.qits.$QITS_DOMAIN"
         dir=$(dirname "$manifest")

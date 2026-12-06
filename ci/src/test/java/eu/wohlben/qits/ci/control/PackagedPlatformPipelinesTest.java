@@ -342,8 +342,8 @@ public class PackagedPlatformPipelinesTest {
     for (String line :
         List.of(
             "qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}",
-            "export QITS_MAVEN_REPOSITORY_URL=\"https://registry.qits.$qits_domain/artifacts/maven/maven\"",
-            "export QITS_MAVEN_CENTRAL_URL=\"https://mirror.qits.$qits_domain/mirror/maven/central\"",
+            "export QITS_MAVEN_REPOSITORY_URL=\"${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}\"",
+            "export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}\"",
             "-Dmdep.outputFile=target/qits-classpath.txt",
             "-DincludeScope=runtime",
             "-Dmaven.test.skip=true -Dquarkus.quinoa=false")) {
@@ -365,8 +365,8 @@ public class PackagedPlatformPipelinesTest {
     for (String line :
         List.of(
             "qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}",
-            "export QITS_MAVEN_REPOSITORY_URL=\"https://registry.qits.$qits_domain/artifacts/maven/maven\"",
-            "export QITS_MAVEN_CENTRAL_URL=\"https://mirror.qits.$qits_domain/mirror/maven/central\"")) {
+            "export QITS_MAVEN_REPOSITORY_URL=\"${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}\"",
+            "export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}\"")) {
       assertTrue(javaService.contains(line), "java-service no longer says: " + line);
       assertTrue(kindFile.contains(line), "entity-diagram does not say: " + line);
     }
@@ -520,8 +520,8 @@ public class PackagedPlatformPipelinesTest {
     for (String line :
         List.of(
             "qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}",
-            "export QITS_MAVEN_REPOSITORY_URL=\"https://registry.qits.$qits_domain/artifacts/maven/maven\"",
-            "export QITS_MAVEN_CENTRAL_URL=\"https://mirror.qits.$qits_domain/mirror/maven/central\"",
+            "export QITS_MAVEN_REPOSITORY_URL=\"${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}\"",
+            "export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}\"",
             "QITS_GOLDEN_UPDATE=true ./mvnw",
             "-Dgolden.update=true",
             // The reactor's poms decide, never every pom.xml in the tree (qits-1887).
@@ -657,8 +657,8 @@ public class PackagedPlatformPipelinesTest {
     for (String line :
         List.of(
             "qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}",
-            "export QITS_MAVEN_REPOSITORY_URL=\"https://registry.qits.$qits_domain/artifacts/maven/maven\"",
-            "export QITS_MAVEN_CENTRAL_URL=\"https://mirror.qits.$qits_domain/mirror/maven/central\"",
+            "export QITS_MAVEN_REPOSITORY_URL=\"${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}\"",
+            "export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}\"",
             "-Dgolden.update=true",
             "-Dtest=EntityExposureTest -Dsurefire.failIfNoSpecifiedTests=false")) {
       assertTrue(script.contains(line), line);

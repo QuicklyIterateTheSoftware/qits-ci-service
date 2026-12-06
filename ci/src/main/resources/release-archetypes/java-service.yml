@@ -362,8 +362,8 @@ release-request:
           # vhosts (right for a developer on the deployment host), and npm ranks a project .npmrc
           # ABOVE ~/.npmrc — so a `cat > ~/.npmrc` preamble would be written and silently ignored.
           # `npm_config_*` environment outranks both files without touching the submodule's tree.
-          env npm_config_registry="$npm_proxy_origin/npm/npmjs/" \
-              "npm_config_@qits:registry=$npm_hosted_origin$npm_hosted_path" \
+          env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+              "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
               npm ci --no-audit --no-fund
           # The bundle the image build consumes. Lint and test are the frontend repository's own
           # pipeline's job; repeating them here would make this repository red for someone else's
@@ -378,8 +378,10 @@ release-request:
       #
       # NO --network host, AND NOTHING REPLACES IT. Every `RUN` executes in the builder's own
       # namespace, so the two addresses a build dials are the RUN's: the platform's public names.
-      # `QITS_DOMAIN` rides beside the two maven urls, which stay for the Dockerfiles that still
-      # read them; a Dockerfile derives both from the domain once it declares that ARG.
+      # `QITS_DOMAIN` rides beside the four READ urls (two maven, two npm): the step's own, which the
+      # runner may have pointed at its node's mirror (qits-3004), and the domain's derivation when the
+      # step was told none. A Dockerfile that declares them reads through them; an undeclared build
+      # arg is ignored. Every push and publish stays on registry.qits.$QITS_DOMAIN.
       #
       # THE CREDENTIAL IS A SECRET IN FILE FORM, never a build arg — an arg is recorded in the image
       # history. The composer wrote /tmp/qits-client-id and /tmp/qits-client-secret under umask 077
@@ -388,8 +390,10 @@ release-request:
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
-        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="https://registry.qits.$qits_domain/artifacts/maven/maven" \
-        --opt build-arg:QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central" \
+        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+        --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+        --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret
 
@@ -452,8 +456,9 @@ release-request:
       # HTTP blocker. Central rides the mirror. Both are code under the platform's public domain
       # (qits-731), which the composed prelude has already demanded.
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
-      export QITS_MAVEN_REPOSITORY_URL="https://registry.qits.$qits_domain/artifacts/maven/maven"
-      export QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central"
+      # READS take the lease's value: the runner may point it at its node's mirror (qits-3004).
+      export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+      export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
 
       # The story allow-list, if this repository keeps one. See the header: absent means the
       # repository's pom decides, which is the shape four repositories already prefer.
@@ -819,8 +824,8 @@ release:
       for dir in $webui_dirs; do
         (
           cd "$dir"
-          env npm_config_registry="$npm_proxy_origin/npm/npmjs/" \
-              "npm_config_@qits:registry=$npm_hosted_origin$npm_hosted_path" \
+          env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+              "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
               npm ci --no-audit --no-fund
           npm run build
         )
@@ -829,12 +834,15 @@ release:
       # --- half two: the image --------------------------------------------------------------------
       # `push=true` IS THE PUBLISH: the image goes from the builder straight to the registry and
       # never enters any local image store, at registry.qits.<domain> — the registry's public name,
-      # which the builder resolves like everything else here.
+      # which the builder resolves like everything else here. The build args are READS and may name
+      # the node's mirror (qits-3004); the push target `$ref` never does.
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
-        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="https://registry.qits.$qits_domain/artifacts/maven/maven" \
-        --opt build-arg:QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central" \
+        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+        --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+        --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
         --output "type=image,name=$ref,push=true"
@@ -853,8 +861,10 @@ release:
         --local context=. --local dockerfile=docker \
         --opt target=sbom \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
-        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="https://registry.qits.$qits_domain/artifacts/maven/maven" \
-        --opt build-arg:QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central" \
+        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+        --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+        --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
         --output type=local,dest=.sbom
@@ -909,8 +919,9 @@ release:
       projects=${projects%,}
 
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
-      export QITS_MAVEN_REPOSITORY_URL="https://registry.qits.$qits_domain/artifacts/maven/maven"
-      export QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central"
+      # READS take the lease's value: the runner may point it at its node's mirror (qits-3004).
+      export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+      export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
 
       # Guarded on presence for maven-library's reason: this script runs against a tag, which may
       # predate the file.

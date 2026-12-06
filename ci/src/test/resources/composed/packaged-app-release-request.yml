@@ -31,6 +31,7 @@ steps:
       # qits-ci: every npm lockfile here resolves from the platform's two registries (qits-731).
       set -eu
       : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no lockfile origin can be checked}"
+      # The COMMITTED origins, never $QITS_NPM_*: those are where this step reads (qits-3004).
       registry="https://registry.qits.$QITS_DOMAIN/"
       mirror="https://mirror.qits.$QITS_DOMAIN/"
       find . \( -name target -o -name node_modules -o -name .git \) -prune -o -name package-lock.json -print | {
@@ -412,8 +413,8 @@ steps:
       # for a developer on the deployment host), and npm ranks a project .npmrc ABOVE ~/.npmrc — so
       # a `cat > ~/.npmrc` preamble would be written and silently ignored. `npm_config_*`
       # environment outranks both files, so it wins without touching the tree.
-      env npm_config_registry="$npm_proxy_origin/npm/npmjs/" \
-          "npm_config_@qits:registry=$npm_hosted_origin$npm_hosted_path" \
+      env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+          "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
           npm ci --no-audit --no-fund
 
       # THE COVERAGE PROVIDER IS THE PLATFORM'S, AND THE REPOSITORY DECLARES NOTHING (qits-754).
@@ -465,8 +466,8 @@ steps:
       # committed tree, and with the install's own registry configuration.
       coverage_flags=""
       coverage_status=0
-      install_coverage_provider env npm_config_registry="$npm_proxy_origin/npm/npmjs/" \
-        "npm_config_@qits:registry=$npm_hosted_origin$npm_hosted_path" || coverage_status=$?
+      install_coverage_provider env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+        "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" || coverage_status=$?
       case "$coverage_status" in
         0) coverage_flags="--coverage --coverage-reporters=json" ;;
         2) echo "coverage: no vitest in node_modules, so there is nothing to measure" ;;
@@ -542,8 +543,8 @@ steps:
       npm_hosted_origin="https://registry.qits.$qits_domain"
       npm_proxy_origin="https://mirror.qits.$qits_domain"
       npm_hosted_path=/artifacts/npm/npm/
-      env npm_config_registry="$npm_proxy_origin/npm/npmjs/" \
-          "npm_config_@qits:registry=$npm_hosted_origin$npm_hosted_path" \
+      env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+          "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
           npm ci --no-audit --no-fund
 
       # Writes every reference that is missing or differs. A spec that fails for any

@@ -52,6 +52,8 @@ class CiSlotSpecsTest {
             "QITS_DOMAIN=example.org",
             "QITS_MAVEN_REPOSITORY_URL=https://registry.qits.example.org/artifacts/maven/maven",
             "QITS_MAVEN_CENTRAL_URL=https://mirror.qits.example.org/mirror/maven/central",
+            "QITS_NPM_REGISTRY_URL=https://registry.qits.example.org/artifacts/npm/npm/",
+            "QITS_NPM_PROXY_URL=https://mirror.qits.example.org/npm/npmjs/",
             "GONOSUMDB=qits.example.org",
             "GOPROXY=https://registry.qits.example.org/artifacts/go/go,"
                 + "https://mirror.qits.example.org/mirror/go/golang,off",

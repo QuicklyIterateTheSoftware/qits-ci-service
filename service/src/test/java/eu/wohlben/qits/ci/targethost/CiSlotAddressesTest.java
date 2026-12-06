@@ -22,6 +22,9 @@ class CiSlotAddressesTest {
     assertEquals(
         "https://mirror.qits.example.org/mirror/maven/central", plane.mavenCentralUrl());
     assertEquals(
+        "https://registry.qits.example.org/artifacts/npm/npm/", plane.npmRegistryUrl());
+    assertEquals("https://mirror.qits.example.org/npm/npmjs/", plane.npmProxyUrl());
+    assertEquals(
         List.of("registry.qits.example.org", "mirror.qits.example.org"), plane.authHosts());
   }
 

@@ -32,6 +32,7 @@ steps:
       # qits-ci: every npm lockfile here resolves from the platform's two registries (qits-731).
       set -eu
       : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no lockfile origin can be checked}"
+      # The COMMITTED origins, never $QITS_NPM_*: those are where this step reads (qits-3004).
       registry="https://registry.qits.$QITS_DOMAIN/"
       mirror="https://mirror.qits.$QITS_DOMAIN/"
       find . \( -name target -o -name node_modules -o -name .git \) -prune -o -name package-lock.json -print | {
@@ -402,8 +403,9 @@ steps:
       # the domain. Exported because .qits-maven-settings.xml reads both as
       # ${env.QITS_MAVEN_REPOSITORY_URL} and ${env.QITS_MAVEN_CENTRAL_URL}.
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
-      export QITS_MAVEN_REPOSITORY_URL="https://registry.qits.$qits_domain/artifacts/maven/maven"
-      export QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central"
+      # READS take the lease's value: the runner may point it at its node's mirror (qits-3004).
+      export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+      export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
 
       # THE COVERAGE AGENT (qits-754) — java-service.yml's QA verify block, byte for byte; read the
       # rationale there. In short: JaCoCo's runtime agent writes `.qits-reports/jacoco.exec` for the

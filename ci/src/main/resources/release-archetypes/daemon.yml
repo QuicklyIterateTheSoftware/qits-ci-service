@@ -129,6 +129,8 @@ release-request:
       # The toolchain image, when this repository owns it. See the header, both for why it is a
       # pushed image and for why its tag is derived from the inputs rather than fixed.
       if [ -f docker/Dockerfile.musl-builder ]; then
+        # NOT $QITS_MAVEN_REPOSITORY_URL (qits-3004): the two urls are hashed into the PUSHED
+        # toolchain tag below, so a node mirror's address would give every node its own toolchain.
         maven_root="https://registry.qits.$qits_domain/artifacts/maven/maven"
         musl_url=$(sed -n 's/^ARG MUSL_URL=//p' docker/Dockerfile.musl-builder)
         zlib_url=$(sed -n 's/^ARG ZLIB_URL=//p' docker/Dockerfile.musl-builder)
@@ -164,8 +166,10 @@ release-request:
 
       # No `--network host` and nothing replaces it: the `RUN` executes in the builder's namespace —
       # the runner's own buildkitd — so Maven Central goes through the mirror's public name.
-      # `QITS_DOMAIN` rides beside the central url, which stays for the Dockerfiles that still
-      # read it.
+      # `QITS_DOMAIN` rides beside the four READ urls (two maven, two npm): the step's own, which the
+      # runner may have pointed at its node's mirror (qits-3004), and the domain's derivation when the
+      # step was told none. An undeclared build arg is ignored by the dockerfile frontend. The binary
+      # is published by the postlude, on registry.qits.$QITS_DOMAIN, never through these.
       #
       # THE CREDENTIAL IS THE TWO SECRET FILES, AND IT IS UNCONDITIONAL, unlike the tarball's: the
       # files qits-ci's prelude writes become QITS_MAVEN_AUTH_USR/PSW inside the mvnw RUN
@@ -176,7 +180,10 @@ release-request:
         --opt target=binary \
         --opt build-arg:BUILDER_IMAGE="$builder" \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
-        --opt build-arg:QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central" \
+        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+        --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+        --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
         --output type=local,dest=out
@@ -252,7 +259,10 @@ release:
         --opt target=binary \
         --opt build-arg:BUILDER_IMAGE="$builder" \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
-        --opt build-arg:QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central" \
+        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+        --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+        --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
         --output type=local,dest=out
@@ -269,7 +279,10 @@ release:
         --opt target=sbom \
         --opt build-arg:BUILDER_IMAGE="$builder" \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
-        --opt build-arg:QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central" \
+        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+        --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+        --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
         --output type=local,dest=out

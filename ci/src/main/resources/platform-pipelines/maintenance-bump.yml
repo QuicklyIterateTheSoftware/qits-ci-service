@@ -278,6 +278,8 @@ steps:
             echo "this step was told no QITS_DOMAIN, so it has no npm registry to resolve against" >&2
             exit 1
           fi
+          # NOT $QITS_NPM_REGISTRY_URL/$QITS_NPM_PROXY_URL (qits-3004): this install WRITES the lock,
+          # and a node mirror's address must never land in a committed `resolved`.
           registry_origin="https://registry.qits.$QITS_DOMAIN"
           mirror_origin="https://mirror.qits.$QITS_DOMAIN"
           dir=$(dirname "$manifest")

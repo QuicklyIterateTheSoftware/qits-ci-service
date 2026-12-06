@@ -63,8 +63,8 @@ script: |
       _attempt=1
       while :; do
         _status=0
-        env npm_config_registry="$npm_proxy_origin/npm/npmjs/" \
-            "npm_config_@qits:registry=$npm_hosted_origin$npm_hosted_path" \
+        env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+            "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
             pnpm install --frozen-lockfile > /tmp/pnpm-install.log 2>&1 || _status=$?
         cat /tmp/pnpm-install.log
         [ "$_status" = 0 ] && return 0
@@ -82,8 +82,8 @@ script: |
     exit 0
   fi
 
-  env npm_config_registry="$npm_proxy_origin/npm/npmjs/" \
-      "npm_config_@qits:registry=$npm_hosted_origin$npm_hosted_path" \
+  env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+      "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
       npm ci --no-audit --no-fund
 
   # The unit tests, in update mode: the QA steps' own `npm run --if-present test` (every

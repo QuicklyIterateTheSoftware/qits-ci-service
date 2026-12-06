@@ -19,8 +19,8 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
  * the runner's own addresses (its socket, its token url, its image) went with the runner, and the
  * per-step image spellings went with per-step images (epic qits-1481). What a lease needs is the
  * daemon's socket and binary, the git host it fetches its mirror from, the two maven urls every
- * repository's settings read, the workspaces door, the registry and mirror hosts a build logs in to,
- * and the one image every lease runs.
+ * repository's settings read, the two npm read urls, the workspaces door, the registry and mirror
+ * hosts a build logs in to, and the one image every lease runs.
  */
 @ApplicationScoped
 public class CiSlotAddresses {
@@ -39,6 +39,12 @@ public class CiSlotAddresses {
 
   static final String MAVEN_REPOSITORY_PATH = "/artifacts/maven/maven";
   static final String MAVEN_CENTRAL_PATH = "/mirror/maven/central";
+
+  /** qits-artifacts' hosted npm root (the {@code @qits} scope), trailing slash included. */
+  static final String NPM_HOSTED_PATH = "/artifacts/npm/npm/";
+
+  /** qits-mirror's npmjs cache, trailing slash included: npm keys a token by the exact url. */
+  static final String NPM_PROXY_PATH = "/npm/npmjs/";
 
   /** qits-artifacts' hosted Go modules (qits-3108), under the registry's public name. */
   static final String GO_HOSTED_PATH = "/artifacts/go/go";
@@ -122,6 +128,20 @@ public class CiSlotAddresses {
 
     public String mavenCentralUrl() {
       return origin(MIRROR_HOST) + MAVEN_CENTRAL_PATH;
+    }
+
+    /**
+     * {@code https://registry.qits.<d>/artifacts/npm/npm/}, the hosted {@code @qits} scope a step
+     * READS from. Sent again since qits-3004 (qits-731 had dropped it as derivable): the node's
+     * runner may replace it with its node mirror's address, so a recipe can no longer derive it.
+     */
+    public String npmRegistryUrl() {
+      return origin(ARTIFACTS_HOST) + NPM_HOSTED_PATH;
+    }
+
+    /** {@code https://mirror.qits.<d>/npm/npmjs/}, the npmjs cache a step READS from (qits-3004). */
+    public String npmProxyUrl() {
+      return origin(MIRROR_HOST) + NPM_PROXY_PATH;
     }
 
     /**

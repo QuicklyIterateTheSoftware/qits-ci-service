@@ -2490,11 +2490,11 @@ public class CiReleaseComposerTest {
     String qa = composed.releaseRequestDocument();
     assertTrue(
         qa.contains(
-            "export QITS_MAVEN_REPOSITORY_URL=\"https://registry.qits.$qits_domain/artifacts/maven/maven\""),
+            "export QITS_MAVEN_REPOSITORY_URL=\"${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}\""),
         qa);
     assertTrue(
         qa.contains(
-            "export QITS_MAVEN_CENTRAL_URL=\"https://mirror.qits.$qits_domain/mirror/maven/central\""),
+            "export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}\""),
         qa);
     assertTrue(qa.contains("./mvnw -B -ntp -s .qits-maven-settings.xml verify"), qa);
   }
