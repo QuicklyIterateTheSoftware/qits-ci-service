@@ -230,19 +230,20 @@ public class CiDaemonBootstrapTokenTest {
   }
 
   /**
-   * qits-3220: the git helper answers https for any one-label host under the clone host's domain,
-   * and nothing else.
+   * qits-3300: back to the clone host alone. The helper answers https for the host {@code
+   * $QITS_CI_REPOSITORY_URL} names and nothing else — no sibling host under the same domain, no
+   * deeper name, no other protocol.
    */
   @Test
   @EnabledOnOs(OS.LINUX)
-  public void theGitHelperAnswersOneLabelUnderThePlatformDomainAndNothingElse() throws Exception {
+  public void theGitHelperAnswersOnlyTheCloneHostAndNothingElse() throws Exception {
     assumeShell();
     String answered = "username=oauth2\npassword=" + TOKEN + "\n\n";
 
     assertEquals(0, runBootstrap(composedEnv()).exitCode);
     Map<String, String> env = SlotFixtures.compose().env();
     assertEquals(answered, gitCredential(env, "https", "githost.qits.example.org"));
-    assertEquals(answered, gitCredential(env, "https", "artifacts.qits.example.org"));
+    assertEquals("", gitCredential(env, "https", "artifacts.qits.example.org"));
     assertEquals("", gitCredential(env, "https", "evil.com"));
     assertEquals("", gitCredential(env, "https", "a.b.qits.example.org"));
     assertEquals("", gitCredential(env, "https", "qits.example.org"));

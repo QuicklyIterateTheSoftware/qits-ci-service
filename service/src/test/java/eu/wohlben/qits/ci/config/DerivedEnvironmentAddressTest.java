@@ -224,14 +224,12 @@ class DerivedEnvironmentAddressTest {
 
   @Test
   void devAndTestKeepTheirLocalAddresses() throws IOException {
-    // %dev and %test keep the old qits-net names so a suite and a `quarkus:dev` resolve with no
-    // QITS_DOMAIN; nothing in either dials them.
+    // %dev and %test keep the old qits-net names for idp and artifacts, so a suite and a
+    // `quarkus:dev` resolve with no QITS_DOMAIN; nothing in either dials them.
     for (String profile : List.of("dev", "test")) {
       SmallRyeConfig config = config(profile, Map.of());
       assertEquals(
           "http://dev-qits-idp:8080/idp", value(config, "quarkus.oidc.auth-server-url"), profile);
-      assertEquals(
-          "http://dev-qits-githost:8080", value(config, "qits.ci.git-host-url"), profile);
       assertEquals(
           "http://dev-qits-artifacts:8080/artifacts/maven/maven",
           value(config, "qits.artifacts.maven.registry-url"),
@@ -243,6 +241,30 @@ class DerivedEnvironmentAddressTest {
         "http://dev-qits-system:8080", value(config("dev", Map.of()), "qits.system.url"), "dev");
     assertEquals(
         "http://localhost:1", value(config("test", Map.of()), "qits.system.url"), "test");
+  }
+
+  /**
+   * qits-3300: qits-githost's own {@code <env>-qits-githost} wire alias answered nothing any more,
+   * so there is no %dev/%test override left to carry it — under both profiles {@code
+   * qits.ci.git-host-url} now derives from {@code QITS_DOMAIN} exactly as the unprofiled value
+   * does, and refuses to resolve without it exactly as every other peer address does.
+   */
+  @Test
+  void devAndTestDeriveTheGitHostFromTheDomainWithNoLocalFallback() throws IOException {
+    for (String profile : List.of("dev", "test")) {
+      SmallRyeConfig withDomain = config(profile, Map.of("QITS_DOMAIN", "wohlben.eu"));
+      assertEquals(
+          "https://githost.qits.wohlben.eu", value(withDomain, "qits.ci.git-host-url"), profile);
+
+      SmallRyeConfig withNoDomain = config(profile, Map.of());
+      NoSuchElementException refused =
+          assertThrows(
+              NoSuchElementException.class,
+              () -> withNoDomain.getValue("qits.ci.git-host-url", String.class),
+              profile);
+      assertTrue(
+          refused.getMessage().contains("QITS_DOMAIN"), profile + ": " + refused.getMessage());
+    }
   }
 
   @Test
