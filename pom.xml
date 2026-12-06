@@ -146,7 +146,7 @@
              built from (contracts/consumer/). Bumped like every internal pin. -->
         <qits.projects-golden-masters.version>2026.1206.74635</qits.projects-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1109.41303</qits.githost-golden-masters.version>
-        <qits.artifacts-golden-masters.version>2026.1204.140944</qits.artifacts-golden-masters.version>
+        <qits.artifacts-golden-masters.version>2026.1206.123542</qits.artifacts-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1202.215958</qits.idp-golden-masters.version>
         <qits.system-golden-masters.version>2026.1205.213811</qits.system-golden-masters.version>
         <!-- The shared consumer-pact helper (golden-master reader, row builder, pact file) the rows
