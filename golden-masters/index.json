@@ -1264,7 +1264,7 @@
       "slug": "a-running-release-request-qa-run-with-a-screenshot-record",
       "params": {
         "authorization": "Bearer qits_tok_contract-ci-run",
-        "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "811f406e31a11b443a31faeed151ac2163ea0fc77a2868f1a9c8d46ccd8ff7e8",
         "repositoryId": "00000000-0000-4000-8000-000000000001",
         "runId": "00000000-0000-4000-8000-000000000002",
         "writerRunId": "00000000-0000-4000-8000-000000000003"
@@ -1298,7 +1298,7 @@
       "slug": "a-running-release-request-qa-run-with-no-screenshot-record",
       "params": {
         "authorization": "Bearer qits_tok_contract-ci-run",
-        "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "811f406e31a11b443a31faeed151ac2163ea0fc77a2868f1a9c8d46ccd8ff7e8",
         "repositoryId": "00000000-0000-4000-8000-000000000001",
         "runId": "00000000-0000-4000-8000-000000000002"
       },
@@ -1328,14 +1328,16 @@
             "Authorization": "{authorization}"
           },
           "body": {
+            "sourcesTree": "cccccccccccccccccccccccccccccccccccccccc",
+            "scriptSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
             "references": [
               {
-                "path": ".baselines/src/app/home/home.spec.ts/home-desktop.png.ref",
+                "path": ".baselines/src/app/home/__screenshots__/home.spec.ts/home-desktop.png.ref",
                 "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
                 "size": 48213
               },
               {
-                "path": ".baselines/src/app/home/home.spec.ts/home-mobile.png.ref",
+                "path": ".baselines/src/app/home/__screenshots__/home.spec.ts/home-mobile.png.ref",
                 "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
                 "size": 20117
               }

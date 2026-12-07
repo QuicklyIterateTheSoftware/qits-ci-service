@@ -247,8 +247,14 @@ public class ProviderStates {
   public static final String A_RUNNING_QA_RUN_WITH_NO_SCREENSHOT_RECORD =
       "a running release request QA run with no screenshot record";
 
-  /** The sources key both screenshot record states use. */
-  static final String SCREENSHOT_KEY = "a".repeat(64);
+  /** The sources tree and script both screenshot record states' key is derived from. */
+  static final String SCREENSHOT_TREE = "c".repeat(40);
+
+  static final String SCREENSHOT_SCRIPT = "d".repeat(64);
+
+  /** The sources key both screenshot record states use: 811f406e…ff7e8. */
+  static final String SCREENSHOT_KEY =
+      CiScreenshotRecords.keyOf(SCREENSHOT_TREE, SCREENSHOT_SCRIPT);
 
   /** The ci-slot digest both screenshot record states' runs pinned. */
   static final String SCREENSHOT_RENDERER =
@@ -257,13 +263,15 @@ public class ProviderStates {
   /** The record the screenshot record state holds, and the body the PUT recordings send. */
   static final CiScreenshotRecordSubmission SCREENSHOT_RECORD =
       new CiScreenshotRecordSubmission(
+          SCREENSHOT_TREE,
+          SCREENSHOT_SCRIPT,
           List.of(
               new CiScreenshotRecordSubmission.Reference(
-                  ".baselines/src/app/home/home.spec.ts/home-desktop.png.ref",
+                  ".baselines/src/app/home/__screenshots__/home.spec.ts/home-desktop.png.ref",
                   "1".repeat(64),
                   48213),
               new CiScreenshotRecordSubmission.Reference(
-                  ".baselines/src/app/home/home.spec.ts/home-mobile.png.ref",
+                  ".baselines/src/app/home/__screenshots__/home.spec.ts/home-mobile.png.ref",
                   "2".repeat(64),
                   20117)),
           List.of(
@@ -1356,7 +1364,7 @@ public class ProviderStates {
                 screenshotRecords.put(
                     new CiScreenshotRecords.Binding(
                         writer.id, writer.projectId, writer.repoName, writer.commitSha,
-                        SCREENSHOT_RENDERER),
+                        SCREENSHOT_RENDERER, writer.branch),
                     SCREENSHOT_KEY,
                     SCREENSHOT_RECORD));
     bindRunToken(running);

@@ -7,6 +7,9 @@ import java.util.List;
  * A screenshot record as a run reads it (qits-3449): the outputs recorded for its repository, a
  * sources key and its renderer image, and every run that recorded them.
  *
+ * @param releaseBranch the release request the record belongs to, as its backing branch
+ * @param sourcesTree the sources tree the key was derived from
+ * @param scriptSha256 the script hash the key was derived from
  * @param writers the runs that recorded this content, newest first
  * @param references the recorded references, sorted by path
  * @param files the recorded files, sorted by path
@@ -14,11 +17,14 @@ import java.util.List;
 public record CiScreenshotRecordDto(
     String key,
     String rendererImage,
+    String releaseBranch,
+    String sourcesTree,
+    String scriptSha256,
     String contentSha256,
     List<Writer> writers,
     List<CiScreenshotRecordSubmission.Reference> references,
     List<CiScreenshotRecordSubmission.File> files) {
 
-  /** A run that recorded the content, and the commit its worktree was at. */
-  public record Writer(String runId, String commitSha, Instant recordedAt) {}
+  /** A run that recorded the content, the commit its worktree was at and the tree it claimed. */
+  public record Writer(String runId, String commitSha, String sourcesTree, Instant recordedAt) {}
 }

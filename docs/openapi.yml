@@ -324,6 +324,12 @@ components:
           type: string
         rendererImage:
           type: string
+        releaseBranch:
+          type: string
+        sourcesTree:
+          type: string
+        scriptSha256:
+          type: string
         contentSha256:
           type: string
         writers:
@@ -360,6 +366,10 @@ components:
     CiScreenshotRecordSubmission:
       type: object
       properties:
+        sourcesTree:
+          type: string
+        scriptSha256:
+          type: string
         references:
           type: array
           items:
@@ -658,6 +668,8 @@ components:
         runId:
           type: string
         commitSha:
+          type: string
+        sourcesTree:
           type: string
         recordedAt:
           $ref: "#/components/schemas/Instant"
@@ -1421,15 +1433,17 @@ paths:
               schema:
                 $ref: "#/components/schemas/CiScreenshotRecordStoredDto"
         "400":
-          description: A bad key or body
+          description: "A bad key or body, a key that is not derived from sourcesTree\
+            \ and scriptSha256, or a path outside the allowed outputs"
         "403":
           description: "The token is not this run's, or the run is neither a release\
             \ request's QA run nor a screenshot-baselines automation"
         "404":
           description: No such run
         "409":
-          description: "The run is not RUNNING, names no repository, pinned no renderer\
-            \ digest, or records are switched off"
+          description: "The run is not RUNNING, names no release request or repository,\
+            \ pinned no renderer digest, records are switched off, or the key already\
+            \ holds other outputs"
         "413":
           description: The body is larger than 16 MiB
         "401":
@@ -1466,8 +1480,8 @@ paths:
         "403":
           description: The token is not this run's
         "404":
-          description: "No such run, no record, no renderer digest on the run, or\
-            \ records are switched off"
+          description: "No such run, no record, no release request or renderer digest\
+            \ on the run, or records are switched off"
         "409":
           description: "The run is not RUNNING, or the records for the key disagree"
         "401":

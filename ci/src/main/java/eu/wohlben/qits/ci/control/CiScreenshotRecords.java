@@ -71,7 +71,25 @@ public class CiScreenshotRecords {
 
   public static final int MAX_REFERENCES = 200_000;
 
-  public static final int MAX_FILES = 100;
+  public static final int MAX_FILES = 10;
+
+  /** The largest decoded file a record holds: 4 MiB. */
+  public static final int MAX_FILE_BYTES = 4 * 1024 * 1024;
+
+  /** A git tree id: sha-1 or sha-256, lowercase. */
+  static final Pattern TREE = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
+
+  /** Where a reference may live: a screenshot or freeze reference under {@code .baselines/}. */
+  static final Pattern REFERENCE_PATH =
+      Pattern.compile(
+          "^\\.baselines/(?:[^/]+/)*(?:__screenshots__/[^/].*|testing/browser/freezes/[^/].*)\\.ref$");
+
+  /** Which other files a record may hold: a route ledger or a renderer provenance file. */
+  static final Pattern FILE_PATH =
+      Pattern.compile("^(?:[^/]+/)*testing/browser/(?:routes\\.json|renderer\\.txt)$");
+
+  /** The prefix of the text a key is the sha256 of. */
+  static final String KEY_PREFIX = "qits screenshot record 1\n";
 
   /** The operator switch's key, named in refusals. */
   public static final String ENABLED_KEY = "qits.ci.screenshot-records.enabled";
@@ -151,6 +169,35 @@ public class CiScreenshotRecords {
             });
   }
 
+  /** The prefix of a release request's backing branch. */
+  static final String RELEASE_BRANCH_PREFIX = "release/";
+
+  /**
+   * The release request a run belongs to, as its backing branch: a QA run's own branch, or a
+   * screenshot-baselines automation's {@code baseRef}. Null when that is not a {@code release/}
+   * branch. Records never cross release requests: qits-ci cannot compute a commit's tree itself,
+   * so it cannot tell whether two requests' sources match.
+   */
+  public String releaseBranchOf(CiRun run) {
+    String branch = null;
+    if (CiRunService.RELEASE_REQUEST_EVENT_NAME.equals(run.triggerEventName)) {
+      branch = run.branch;
+    } else if (CiAutomationComposer.EVENT.equals(run.triggerEventName)
+        && run.triggerEventPayload != null) {
+      try {
+        JsonNode baseRef = objectMapper.readTree(run.triggerEventPayload).get("baseRef");
+        branch = baseRef != null && baseRef.isTextual() ? baseRef.asText() : null;
+      } catch (IOException | RuntimeException notJson) {
+        return null;
+      }
+    }
+    return branch != null
+            && branch.startsWith(RELEASE_BRANCH_PREFIX)
+            && branch.length() > RELEASE_BRANCH_PREFIX.length()
+        ? branch
+        : null;
+  }
+
   // --- the body ---------------------------------------------------------------------------------
 
   /**
@@ -169,6 +216,14 @@ public class CiScreenshotRecords {
     }
     JsonNode refs = root.get("references");
     JsonNode fileNodes = root.get("files");
+    String sourcesTree = text(root.get("sourcesTree"));
+    if (sourcesTree == null || !TREE.matcher(sourcesTree).matches()) {
+      throw new BadRequestException("sourcesTree must be a git tree id: 40 or 64 lowercase hex");
+    }
+    String scriptSha = text(root.get("scriptSha256"));
+    if (scriptSha == null || !HEX64.matcher(scriptSha).matches()) {
+      throw new BadRequestException("scriptSha256 must be 64 lowercase hex");
+    }
     if (refs == null || !refs.isArray()) {
       throw new BadRequestException("references must be an array");
     }
@@ -192,6 +247,14 @@ public class CiScreenshotRecords {
         throw new BadRequestException(where + " must be an object");
       }
       String path = path(ref.get("path"), where, paths);
+      if (!REFERENCE_PATH.matcher(path).matches()) {
+        throw new BadRequestException(
+            where
+                + ".path must be a .ref file under .baselines/, in __screenshots__/ or"
+                + " testing/browser/freezes/: '"
+                + path
+                + "'");
+      }
       JsonNode sha = ref.get("sha256");
       if (sha == null || !sha.isTextual() || !HEX64.matcher(sha.asText()).matches()) {
         throw new BadRequestException(where + ".sha256 must be 64 lowercase hex");
@@ -210,6 +273,10 @@ public class CiScreenshotRecords {
         throw new BadRequestException(where + " must be an object");
       }
       String path = path(file.get("path"), where, paths);
+      if (!FILE_PATH.matcher(path).matches()) {
+        throw new BadRequestException(
+            where + ".path must be a testing/browser/routes.json or renderer.txt: '" + path + "'");
+      }
       JsonNode content = file.get("content");
       if (content == null || !content.isTextual()) {
         throw new BadRequestException(where + ".content must be a base64 string");
@@ -220,10 +287,34 @@ public class CiScreenshotRecords {
       } catch (IllegalArgumentException e) {
         throw new BadRequestException(where + ".content is not valid base64");
       }
+      if (bytes.length > MAX_FILE_BYTES) {
+        throw new BadRequestException(
+            where + " (" + path + ") is " + bytes.length + " bytes; at most " + MAX_FILE_BYTES);
+      }
       // Re-encoded, so one set of bytes has one spelling in the canonical document.
       files.add(new File(path, Base64.getEncoder().encodeToString(bytes)));
     }
-    return new CiScreenshotRecordSubmission(references, files);
+    return new CiScreenshotRecordSubmission(sourcesTree, scriptSha, references, files);
+  }
+
+  private static String text(JsonNode node) {
+    return node != null && node.isTextual() ? node.asText() : null;
+  }
+
+  /** The key of a sources tree and a script: sha256 of the text the CLI hashes. */
+  public static String keyOf(String sourcesTree, String scriptSha256) {
+    return sha256(
+        (KEY_PREFIX + "sources " + sourcesTree + "\nscript " + scriptSha256 + "\n")
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  }
+
+  /** 400 unless the key is the one the submission's tree and script give. */
+  public static void requireKey(String key, CiScreenshotRecordSubmission submission) {
+    String derived = keyOf(submission.sourcesTree(), submission.scriptSha256());
+    if (!derived.equals(key)) {
+      throw new BadRequestException(
+          "The key is not the key of sourcesTree and scriptSha256 (" + derived + ")");
+    }
   }
 
   private static String path(JsonNode node, String where, Set<String> seen) {
@@ -240,6 +331,11 @@ public class CiScreenshotRecords {
         throw new BadRequestException(
             where + ".path has an empty, '.' or '..' segment: '" + path + "'");
       }
+      String lower = segment.toLowerCase(java.util.Locale.ROOT);
+      if (lower.startsWith(".git") || lower.equals("node_modules") || lower.equals(".config")) {
+        throw new BadRequestException(
+            where + ".path has a .git*, node_modules or .config segment: '" + path + "'");
+      }
     }
     if (!seen.add(path)) {
       throw new BadRequestException(where + ".path appears twice: '" + path + "'");
@@ -251,7 +347,12 @@ public class CiScreenshotRecords {
 
   /** What a record is stored under, all of it taken from the run. */
   public record Binding(
-      String runId, String projectId, String repoName, String commitSha, String rendererImage) {}
+      String runId,
+      String projectId,
+      String repoName,
+      String commitSha,
+      String rendererImage,
+      String releaseBranch) {}
 
   /**
    * Stores a run's record for a key: the content once per hash, and the run's row, replacing an
@@ -262,6 +363,43 @@ public class CiScreenshotRecords {
       Binding binding, String key, CiScreenshotRecordSubmission submission) {
     byte[] canonical = canonical(submission);
     String contentSha = sha256(canonical);
+    // One writer at a time per (repository, key, renderer), so two different outputs cannot both
+    // pass the check below.
+    contents
+        .getEntityManager()
+        .createNativeQuery("select 1 from (select pg_advisory_xact_lock(hashtextextended(?1, 0))) l")
+        .setParameter(
+            1,
+            String.join(
+                "\n",
+                binding.projectId(),
+                binding.repoName(),
+                key,
+                binding.rendererImage(),
+                binding.releaseBranch()))
+        .getSingleResult();
+    for (CiScreenshotRecord held :
+        records.listFor(
+            binding.projectId(),
+            binding.repoName(),
+            key,
+            binding.rendererImage(),
+            binding.releaseBranch())) {
+      if (!held.contentSha256.equals(contentSha)) {
+        LOG.warnf(
+            "Refused run %s's screenshot record %s for %s/%s key %s: run %s at %s recorded %s",
+            binding.runId(), contentSha, binding.projectId(), binding.repoName(), key,
+            held.runId, held.commitSha, held.contentSha256);
+        throw new ConflictException(
+            "a screenshot record for this key already holds other outputs (run "
+                + held.runId
+                + " at "
+                + held.commitSha
+                + " recorded "
+                + held.contentSha256
+                + ")");
+      }
+    }
     Instant now = Instant.now();
     contents.insertIfAbsent(
         contentSha,
@@ -281,14 +419,18 @@ public class CiScreenshotRecords {
     row.contentSha256 = contentSha;
     row.runId = binding.runId();
     row.commitSha = binding.commitSha();
+    row.releaseBranch = binding.releaseBranch();
+    row.sourcesTree = submission.sourcesTree();
+    row.scriptSha256 = submission.scriptSha256();
     row.createdAt = now;
     records.persist(row);
     LOG.infof(
-        "Run %s recorded screenshots %s for %s/%s key %s (%d references, %d files)",
+        "Run %s recorded screenshots %s for %s/%s %s key %s (%d references, %d files)",
         binding.runId(),
         contentSha,
         binding.projectId(),
         binding.repoName(),
+        binding.releaseBranch(),
         key,
         submission.references().size(),
         submission.files().size());
@@ -308,8 +450,9 @@ public class CiScreenshotRecords {
    */
   @Transactional
   public CiScreenshotRecordDto find(
-      String projectId, String repoName, String key, String rendererImage) {
-    List<CiScreenshotRecord> rows = records.listFor(projectId, repoName, key, rendererImage);
+      String projectId, String repoName, String key, String rendererImage, String releaseBranch) {
+    List<CiScreenshotRecord> rows =
+        records.listFor(projectId, repoName, key, rendererImage, releaseBranch);
     if (rows.isEmpty()) {
       throw new NotFoundException("no screenshot record for these sources and this renderer");
     }
@@ -340,9 +483,15 @@ public class CiScreenshotRecords {
     return new CiScreenshotRecordDto(
         newest.recordKey,
         newest.rendererImage,
+        newest.releaseBranch,
+        newest.sourcesTree,
+        newest.scriptSha256,
         content.contentSha256,
         rows.stream()
-            .map(r -> new CiScreenshotRecordDto.Writer(r.runId, r.commitSha, r.createdAt))
+            .map(
+                r ->
+                    new CiScreenshotRecordDto.Writer(
+                        r.runId, r.commitSha, r.sourcesTree, r.createdAt))
             .toList(),
         lists.references(),
         lists.files());
@@ -430,7 +579,7 @@ public class CiScreenshotRecords {
     for (JsonNode file : root.path("files")) {
       files.add(new File(file.path("path").asText(), file.path("content").asText()));
     }
-    return new CiScreenshotRecordSubmission(refs, files);
+    return new CiScreenshotRecordSubmission(null, null, refs, files);
   }
 
   static String sha256(byte[] bytes) {

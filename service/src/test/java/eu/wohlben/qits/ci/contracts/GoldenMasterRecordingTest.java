@@ -148,10 +148,12 @@ class GoldenMasterRecordingTest {
   /** The body the screenshot record PUT sends: {@link ProviderStates#SCREENSHOT_RECORD}. */
   private static final String SCREENSHOT_RECORD_BODY =
       """
-      {"references":[\
-      {"path":".baselines/src/app/home/home.spec.ts/home-desktop.png.ref",\
+      {"sourcesTree":"cccccccccccccccccccccccccccccccccccccccc",\
+      "scriptSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",\
+      "references":[\
+      {"path":".baselines/src/app/home/__screenshots__/home.spec.ts/home-desktop.png.ref",\
       "sha256":"1111111111111111111111111111111111111111111111111111111111111111","size":48213},\
-      {"path":".baselines/src/app/home/home.spec.ts/home-mobile.png.ref",\
+      {"path":".baselines/src/app/home/__screenshots__/home.spec.ts/home-mobile.png.ref",\
       "sha256":"2222222222222222222222222222222222222222222222222222222222222222","size":20117}],\
       "files":[{"path":"src/testing/browser/routes.json","content":"eyJyb3V0ZXMiOlsiLyJdfQ=="}]}""";
 

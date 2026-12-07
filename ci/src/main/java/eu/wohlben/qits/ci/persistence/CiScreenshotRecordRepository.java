@@ -13,16 +13,17 @@ import java.util.UUID;
 public class CiScreenshotRecordRepository
     implements PanacheRepositoryBase<CiScreenshotRecord, UUID> {
 
-  /** The records for one repository, key and renderer, newest first. */
+  /** The records for one repository, key, renderer and release request, newest first. */
   public List<CiScreenshotRecord> listFor(
-      String projectId, String repoName, String key, String rendererImage) {
+      String projectId, String repoName, String key, String rendererImage, String releaseBranch) {
     return list(
         "projectId = ?1 and repoName = ?2 and recordKey = ?3 and rendererImage = ?4"
-            + " order by createdAt desc, id desc",
+            + " and releaseBranch = ?5 order by createdAt desc, id desc",
         projectId,
         repoName,
         key,
-        rendererImage);
+        rendererImage,
+        releaseBranch);
   }
 
   /** A run's record for one key, or empty. */
