@@ -4,7 +4,8 @@ artifacts:
   - { type: docs, name: "@apidocs/qits-ci" }
 # The provider golden masters (epic qits-112): the platform packages `golden-masters/` as
 # `eu.wohlben.qits:qits-ci-golden-masters` and `@qits/ci-golden-masters`, each published only when
-# its content changed, plus the `@contracts/qits-ci` docs bundle. The composed postlude publishes
+# its content changed, and as the Go module `qits.<QITS_DOMAIN>/qits-ci-golden-masters`, which Go
+# consumers build their pacts from (qits-3348), plus the `@contracts/qits-ci` docs bundle. The composed postlude publishes
 # them after the release step below. `contracts/GoldenMasterRecordingTest` records them.
 # THE PACTS (qits-1149, qits-1163): qits-ci's own consumer pacts, flat in `pacts/` as
 # `qits-ci-service_<provider>.json` — against qits-projects (the repository catalogue), qits-githost
@@ -16,7 +17,7 @@ artifacts:
 # by contracts/consumer/EventstreamPactTest from the library's kit and packed for qits-events-service.
 contracts:
   application: qits-ci
-  golden-masters: { from: golden-masters/, packages: [maven, npm] }
+  golden-masters: { from: golden-masters/, packages: [maven, npm, go] }
   # The entity exposure map EntityExposureTest keeps current (qits-1945), bundled as entities.json
   # in @contracts/qits-ci by contract-docs.
   entities: docs/entities.json
