@@ -2973,6 +2973,31 @@ contract, tested where it lives.
   suites build with real `git`; it shells `git` to answer the two content routes, so what is faked is
   the wire shape and nothing else. The ITs call `StubGitHost.start(root)` from their profile instead,
   because they own their own root directory.
+- **The golden-master index names the events each recorded request published** (qits-3315, epic
+  qits-3178). `contracts/GoldenMasterRecordingTest` writes `"publishes": ["BuildStatusChanged"]` on
+  an operation's entry in `golden-masters/index.json` — the sorted, distinct `QitsEvent.name()`s (the
+  wire name a listener subscribes to) — and no key at all where the request published none;
+  `"publishesRecorded": true`, right after `provider`, says the index carries the key
+  (`formatVersion` stays 1, both keys are additive). The names come from the eventstream kit's
+  `PublishedEvents`, a `PublishObserver` the bus tells **before** its enabled check, so the bus
+  stays dark in `%test` and the recording still sees every publish. **The window is exactly one
+  request**: `start()` after `ProviderStates.setUp`, so nothing a state published counts, and
+  `stop()` once the answer is read, before `cleanUp()`. **An event published after the response
+  returned — a runner's report, a step finishing, the trigger engine's queue, a scheduler — is not
+  recorded**, and no sleep may be added to catch one: `publishes` is a lower bound on what a door
+  leads to, never a claim that nothing follows. In practice that leaves `BuildStatusChanged` on the
+  doors that accept, refire or cancel a run inside the request (`triggerEvent` where a pipeline
+  matches, `retryRun`, `rerunReleaseRequestPhase`, `cancelRun`, `cancelReleaseRequestRuns`), each
+  published on the request thread through `CiRunService.announceStatus`; `BuildSuccessful`,
+  `BuildFailed` and `SoftwareRelease` follow runner reports and appear on no operation. Nothing
+  needs excluding: measured 2026-12-07, every publish in the recording ran on the request's own
+  thread, none came from a state and none raced the response. The suite has **no announcer
+  doubles** in this module — `ci/`'s `FakeRunAnnouncer`/`FakeReleaseAnnouncer` are that module's
+  own test classes, not on the service's classpath — so the real `BuildAnnouncer` and
+  `SoftwareReleaseAnnouncer` reach the bus and its observers. A double added here later must still
+  let the publish reach `QitsEventBus` (or its observers), or the index stops seeing it; one whose
+  event is published off the request thread must not be recorded at all, or the index flaps.
+  `GoldenMasterMachineryTest` pins the shape.
 - `OpenApiSchemaExportTest` writes `docs/openapi.yml`. Regenerate and commit when the surface
   changes: `./mvnw -pl service -am test -Dtest=OpenApiSchemaExportTest
   -Dsurefire.failIfNoSpecifiedTests=false`. Both extra flags are load-bearing: `-am` because the
