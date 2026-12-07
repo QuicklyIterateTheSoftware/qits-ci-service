@@ -531,6 +531,32 @@ steps:
         exit 1
       fi
 
+      # A record of a complete render of these sources on this renderer (qits-3449): restore it and render
+      # nothing. Exit 3 is "no usable record", with the reason on the line above; 4 is a record written in
+      # part, which leaves a tree that is neither the fold nor the record. `$0` is this script: its bytes
+      # are part of the key.
+      qits_record=
+      if [ ! -d .baselines ]; then
+        :
+      elif [ "${QITS_SCREENSHOTS_RENDER:-}" = always ]; then
+        echo "rendering: QITS_SCREENSHOTS_RENDER=always"
+      elif ! qits ci screenshot-record --help >/dev/null 2>&1; then
+        echo "rendering: this qits CLI has no screenshot-record command, so no record is read or written"
+      else
+        qits_record=1
+        qits_record_exit=0
+        qits ci screenshot-record restore --script "$0" \
+          --output-glob '.baselines/**/__screenshots__/**/*.ref' --output-glob '.baselines/**/testing/browser/freezes/**/*.ref' \
+          --output-glob '**/testing/browser/routes.json' --output-glob '**/testing/browser/renderer.txt' \
+          || qits_record_exit=$?
+        case "$qits_record_exit" in
+          0) exit 0 ;;
+          3) ;;
+          4) echo "the screenshot record was written only in part; nothing is rendered over it" >&2; exit 1 ;;
+          *) echo "rendering: the screenshot record could not be looked up (exit $qits_record_exit)" ;;
+        esac
+      fi
+
       # The same install the `app` QA step runs: the lockfile as committed, resolving against the
       # platform's two public registries, and nothing rewritten (qits-731). An entry naming any
       # other host fails `npm ci` itself.
@@ -578,6 +604,19 @@ steps:
         qits artifacts baselines push \
           --include '**/__screenshots__/**' --include '**/testing/browser/freezes/**' \
           --keep-missing '**/__screenshots__/**'
+      fi
+
+      # Record this render for the next run of the same sources (qits-3449). Only here, after every step
+      # above passed under `-e`; `save` also refuses a reference without its rendered file (a test that
+      # skipped itself) and a run record with a spec that did not run completely. A record that could not
+      # be saved costs the next run a render, never this run its verdict. qits-ci takes records from
+      # this automation only, so QA's check logs its refusal and keeps its verdict.
+      if [ -n "$qits_record" ]; then
+        qits ci screenshot-record save --script "$0" \
+          --output-glob '.baselines/**/__screenshots__/**/*.ref' --output-glob '.baselines/**/testing/browser/freezes/**/*.ref' \
+          --output-glob '**/testing/browser/routes.json' --output-glob '**/testing/browser/renderer.txt' \
+          --run-record node_modules/.cache/@qits/angular/screenshot-references.json \
+          || echo "this render is not recorded (exit $?); the next run of these sources renders again"
       fi
       QITS_CHECK_EOF
       if [ "$qits_step_exit" -eq 0 ]; then

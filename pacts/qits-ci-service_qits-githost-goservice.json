@@ -839,6 +839,142 @@
         "status": 200
       },
       "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-githost-goservice",
+            "operationId": "listCommitChanges"
+          },
+          "qits-trigger": {
+            "app": "qits-ci-service",
+            "kind": "operation",
+            "operationId": "getRunScreenshotRecord"
+          }
+        }
+      },
+      "description": "getRunScreenshotRecord: listCommitChanges",
+      "key": "587905d6",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a wrapper repository moving a submodule",
+          "params": {
+            "commit": "0000000000000000000000000000000000000001",
+            "file": "README.md",
+            "parent": "0000000000000000000000000000000000000002",
+            "path": "components/qits-ci/qits-ci-service",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "repositoryId": "00000000-0000-4000-8000-000000000002",
+            "submoduleRepositoryId": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "RAW",
+            "expression": "/githost/api/repositories/${repositoryId}/commits/${commit}/changes",
+            "type": "ProviderState"
+          },
+          "query": {
+            "parent": {
+              "dataType": "RAW",
+              "expression": "${parent}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/githost/api/repositories/00000000-0000-4000-8000-000000000002/commits/0000000000000000000000000000000000000001/changes",
+        "query": {
+          "parent": [
+            "0000000000000000000000000000000000000002"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "files": [
+              {
+                "newMode": "160000",
+                "oldMode": "160000",
+                "path": "components/qits-ci/qits-ci-service"
+              }
+            ],
+            "truncated": false
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.files": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.files[*].newMode": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.files[*].oldMode": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.files[*].path": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.truncated": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "type": "Synchronous/HTTP"
     }
   ],
   "metadata": {

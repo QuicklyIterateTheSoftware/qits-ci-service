@@ -36,6 +36,17 @@ public final class GitHostClients {
     return listing;
   }
 
+  /** {@link HttpGitHostChanges} against {@code gitHostUrl}, presenting {@code bearer}. */
+  public static HttpGitHostChanges changes(String gitHostUrl, String bearer) {
+    HttpGitHostChanges changes = new HttpGitHostChanges();
+    changes.gitHostUrl = gitHostUrl;
+    changes.objectMapper = new ObjectMapper();
+    changes.gitHostBearer = () -> Optional.ofNullable(bearer);
+    changes.clients = QitsHttpClients.of(OpenTelemetry.noop(), null);
+    changes.buildClient();
+    return changes;
+  }
+
   /** {@link #repoListing(String, String)} with a bearer every pact row may present. */
   public static HttpGitHostRepoListing repoListing(String gitHostUrl) {
     return repoListing(gitHostUrl, "machine-token");

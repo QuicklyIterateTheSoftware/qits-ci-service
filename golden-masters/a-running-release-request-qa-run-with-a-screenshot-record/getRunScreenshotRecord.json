@@ -1,0 +1,34 @@
+{
+  "key": "811f406e31a11b443a31faeed151ac2163ea0fc77a2868f1a9c8d46ccd8ff7e8",
+  "rendererImage": "registry.qits.example.test/qits/build-images/ci-slot@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "releaseBranch": "release/contract-rr",
+  "sourcesTree": "cccccccccccccccccccccccccccccccccccccccc",
+  "scriptSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "contentSha256": "7e0c8727f4afe0bea3aee634c93ca17dacbf6c65ede3e396661afa50fd1a4b7d",
+  "writers": [
+    {
+      "runId": "00000000-0000-4000-8000-000000000003",
+      "commitSha": "0000000000000000000000000000000000000002",
+      "sourcesTree": "cccccccccccccccccccccccccccccccccccccccc",
+      "recordedAt": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "references": [
+    {
+      "path": ".baselines/src/app/home/__screenshots__/home.spec.ts/home-desktop.png.ref",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "size": 48213
+    },
+    {
+      "path": ".baselines/src/app/home/__screenshots__/home.spec.ts/home-mobile.png.ref",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "size": 20117
+    }
+  ],
+  "files": [
+    {
+      "path": "src/testing/browser/routes.json",
+      "content": "eyJyb3V0ZXMiOlsiLyJdfQ=="
+    }
+  ]
+}
