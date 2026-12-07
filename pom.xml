@@ -75,7 +75,7 @@
              into a release request and gated by this repository's own CI like any other content.
              Do NOT hand-edit it to chase a release you just made: a hand-written pin asserts a
              pairing nobody gated, and the next bump overwrites it regardless. -->
-        <qits.ci-daemon-protocol.version>2026.1207.201513</qits.ci-daemon-protocol.version>
+        <qits.ci-daemon-protocol.version>2026.1207.221007</qits.ci-daemon-protocol.version>
         <qits.eventstream.version>2026.1207.83810</qits.eventstream.version>
         <qits.auth-core.version>2026.1129.90331</qits.auth-core.version>
         <!-- qits-http-core's QitsHttpClients: every hand-rolled java.net.http client under
