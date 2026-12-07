@@ -145,7 +145,7 @@
              consumer pacts against qits-projects, qits-githost, qits-artifacts, qits-idp and qits-system are
              built from (contracts/consumer/). Bumped like every internal pin. -->
         <qits.projects-golden-masters.version>2026.1206.233755</qits.projects-golden-masters.version>
-        <qits.githost-golden-masters.version>2026.1109.41303</qits.githost-golden-masters.version>
+        <qits.githost-golden-masters.version>2026.1207.72406</qits.githost-golden-masters.version>
         <qits.artifacts-golden-masters.version>2026.1207.20804</qits.artifacts-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1202.215958</qits.idp-golden-masters.version>
         <qits.system-golden-masters.version>2026.1207.4146</qits.system-golden-masters.version>
