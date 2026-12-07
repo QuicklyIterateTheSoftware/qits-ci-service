@@ -317,10 +317,16 @@ public class PackagedPlatformPipelinesTest {
     String includes =
         "--include '**/__screenshots__/**' --include '**/testing/browser/freezes/**'";
     String kept = "--keep-missing '**/__screenshots__/**'";
+    // And the outputs the screenshot record reads and writes (qits-3449), once for restore, once
+    // for save: what the key leaves out, never what is committed.
+    String outputs =
+        "--output-glob '**/__screenshots__/**' --output-glob '**/testing/browser/freezes/**'";
     assertEquals(1, composed.split(Pattern.quote(includes), -1).length - 1, composed);
     assertEquals(1, composed.split(Pattern.quote(kept), -1).length - 1, composed);
+    assertEquals(2, composed.split(Pattern.quote(outputs), -1).length - 1, composed);
     assertFalse(
-        composed.replace(includes, "").replace(kept, "").contains("__screenshots__"),
+        composed.replace(includes, "").replace(kept, "").replace(outputs, "")
+            .contains("__screenshots__"),
         "a path the payload did not name");
   }
 
