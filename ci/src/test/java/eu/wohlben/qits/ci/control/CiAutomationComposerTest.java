@@ -202,7 +202,9 @@ public class CiAutomationComposerTest {
     // postlude, qits-1687 named the fold on every ending and added the outside-paths report,
     // qits-1563 moved every file the step writes into a mktemp directory of the run's own, and
     // qits-2512 told a push the git host refused by HTTP status apart from a genuine ref
-    // rejection, so the postlude no longer blames the fold for the host's own refusal.
+    // rejection, so the postlude no longer blames the fold for the host's own refusal. The kind
+    // file's own install moved with qits-3004 (the lease's npm read urls) and qits-3294 (npm's
+    // replace-registry-host while those urls name the node mirror).
     String path = "ci/src/main/resources/platform-pipelines/automations/screenshot-baselines.yml";
     String kindFile = Files.readString(Path.of("..").resolve(path));
     try (var in =
