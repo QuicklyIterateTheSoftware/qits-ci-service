@@ -84,6 +84,16 @@
 # is ignored by the dockerfile frontend). They are READS only: the push below, and every publish,
 # stay on `registry.qits.$QITS_DOMAIN`.
 #
+# A FIFTH ARG, `QITS_NPM_REPLACE_REGISTRY_HOST`, carries the step's routing decision (qits-3322):
+# `always` while `QITS_NPM_PROXY_URL` is the node's mirror, `npmjs` (npm's own default) otherwise —
+# the same `case` the QA step's `npm ci` runs (qits-3294). `npm ci` fetches every tarball from the
+# lockfile's `resolved` url, which names the platform hosts, so routing the registries alone still
+# downloads each tarball from the platform; `replace-registry-host=always` swaps each onto the
+# default registry's host (the @qits scope's too), keeping the path the node mirror answers by. A
+# Dockerfile that runs `npm ci` writes it as `replace-registry-host` beside the registries, and
+# writes nothing when it is empty — a workstation build. The `_authToken` lines stay keyed on the
+# platform urls only: the node mirror is plain http and reads upstream with its own bearer.
+#
 # FILE FORM (`/run/secrets/<id>`), never the `env=` mount form: `env=` needs a dockerfile frontend
 # the BUILDER picks, while the bare file mount is served identically by every frontend version, and
 # under the platform builder the frontend is the builder's choice rather than this file's. That is
@@ -103,17 +113,20 @@
 # any other origin before the step starts. What the Dockerfile owes is the registry configuration
 # and the credential, in the same `RUN` as `npm ci`:
 #
+#     ARG QITS_NPM_REGISTRY_URL
+#     ARG QITS_NPM_PROXY_URL
+#     ARG QITS_NPM_REPLACE_REGISTRY_HOST
 #     RUN --mount=type=secret,id=qits-npm-token \
-#         hosted_origin="https://registry.qits.$QITS_DOMAIN"; \
-#         proxy_origin="https://mirror.qits.$QITS_DOMAIN"; \
-#         hosted_path=/artifacts/npm/npm/; \
+#         hosted_url="https://registry.qits.$QITS_DOMAIN/artifacts/npm/npm/"; \
+#         proxy_url="https://mirror.qits.$QITS_DOMAIN/npm/npmjs/"; \
 #         token=$(cat /run/secrets/qits-npm-token 2>/dev/null || true); \
 #         ( umask 077; \
 #           printf 'registry=%s\n@qits:registry=%s\n' \
-#             "$proxy_origin/npm/npmjs/" "$hosted_origin$hosted_path" > ~/.npmrc; \
+#             "${QITS_NPM_PROXY_URL:-$proxy_url}" "${QITS_NPM_REGISTRY_URL:-$hosted_url}" > ~/.npmrc; \
+#           [ -n "$QITS_NPM_REPLACE_REGISTRY_HOST" ] && printf 'replace-registry-host=%s\n' \
+#             "$QITS_NPM_REPLACE_REGISTRY_HOST" >> ~/.npmrc; \
 #           [ -n "$token" ] && printf '%s:_authToken=%s\n%s:_authToken=%s\n' \
-#             "${hosted_origin#*:}$hosted_path" "$token" \
-#             "${proxy_origin#*:}/npm/npmjs/" "$token" >> ~/.npmrc; ) ; \
+#             "${hosted_url#*:}" "$token" "${proxy_url#*:}" "$token" >> ~/.npmrc; ) ; \
 #         npm ci --no-audit --no-fund && npm run build
 #
 # Two things in that block are measured rather than stylistic. The `_authToken` KEY has to match the
@@ -390,6 +403,15 @@ release:
       ( umask 077
         printf '%s' "$npm_publish_token" > /tmp/qits-npm-token )
 
+      # --- the lockfile's tarballs, through the node's mirror (qits-3322) -----------------------------
+      # The QA step's `case` (qits-3294), handed to the builder as a build arg: `always` only while the
+      # runner routed the proxy registry at its node's mirror. Unrouted, `always` would send the @qits
+      # tarballs to mirror.qits, so it stays npm's default. See the header's Dockerfile contract.
+      case "${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/}" in
+        "https://mirror.qits.$qits_domain"/*) npm_replace_host=npmjs ;;
+        *) npm_replace_host=always ;;
+      esac
+
       # --- the image --------------------------------------------------------------------------------
       # `push=true` IS THE PUBLISH: the image goes from the builder straight to the registry and
       # never enters any local image store, at registry.qits.<domain> — the registry's public name,
@@ -416,6 +438,7 @@ release:
         --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
         --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
         --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
+        --opt build-arg:QITS_NPM_REPLACE_REGISTRY_HOST="$npm_replace_host" \
         --secret id=qits-npm-token,src=/tmp/qits-npm-token \
         --output "type=image,name=$ref,push=true"
 
@@ -464,6 +487,7 @@ release:
           --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
           --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
           --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
+          --opt build-arg:QITS_NPM_REPLACE_REGISTRY_HOST="$npm_replace_host" \
           --secret id=qits-npm-token,src=/tmp/qits-npm-token \
           --output type=local,dest=.qits-sourcemaps
         if ! find .qits-sourcemaps -type f -name '*.map' | grep -q .; then
