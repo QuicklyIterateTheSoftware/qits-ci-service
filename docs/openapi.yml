@@ -317,6 +317,57 @@ components:
       - CANCELLED
       - CONFIG_ERROR
       - TIMED_OUT
+    CiScreenshotRecordDto:
+      type: object
+      properties:
+        key:
+          type: string
+        rendererImage:
+          type: string
+        contentSha256:
+          type: string
+        writers:
+          type: array
+          items:
+            $ref: "#/components/schemas/Writer"
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/Reference"
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/File"
+    CiScreenshotRecordStoredDto:
+      type: object
+      properties:
+        key:
+          type: string
+        contentSha256:
+          type: string
+        commitSha:
+          type: string
+        rendererImage:
+          type: string
+        runId:
+          type: string
+        references:
+          type: integer
+          format: int32
+        files:
+          type: integer
+          format: int32
+    CiScreenshotRecordSubmission:
+      type: object
+      properties:
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/Reference"
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/File"
     CiStepDto:
       type: object
       properties:
@@ -362,6 +413,13 @@ components:
         previousDaemonVersion:
           type: string
         source:
+          type: string
+    File:
+      type: object
+      properties:
+        path:
+          type: string
+        content:
           type: string
     Instant:
       type: string
@@ -461,6 +519,16 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CiRunDto"
+    Reference:
+      type: object
+      properties:
+        path:
+          type: string
+        sha256:
+          type: string
+        size:
+          type: integer
+          format: int64
     ReleaseArtifactsResponse:
       type: object
       properties:
@@ -584,6 +652,15 @@ components:
       type: string
       format: uuid
       pattern: "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}"
+    Writer:
+      type: object
+      properties:
+        runId:
+          type: string
+        commitSha:
+          type: string
+        recordedAt:
+          $ref: "#/components/schemas/Instant"
   securitySchemes:
     SecurityScheme:
       type: openIdConnect
@@ -1314,6 +1391,92 @@ paths:
         - qits:desk-admin
         - qits:desk
         - qits:agent
+  /ci/api/runs/{runId}/screenshot-records/{key}:
+    put:
+      summary: Record the outputs of a complete screenshot render for a sources key
+        (a run's own ci-run token only)
+      operationId: putRunScreenshotRecord
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          '*/*':
+            schema:
+              $ref: "#/components/schemas/CiScreenshotRecordSubmission"
+        required: true
+      responses:
+        "200":
+          description: "Stored, replacing this run's earlier record of the key"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CiScreenshotRecordStoredDto"
+        "400":
+          description: A bad key or body
+        "403":
+          description: "The token is not this run's, or the run is neither a release\
+            \ request's QA run nor a screenshot-baselines automation"
+        "404":
+          description: No such run
+        "409":
+          description: "The run is not RUNNING, names no repository, pinned no renderer\
+            \ digest, or records are switched off"
+        "413":
+          description: The body is larger than 16 MiB
+        "401":
+          description: Not Authorized
+      tags:
+      - Ci Screenshot Record Controller
+      security:
+      - SecurityScheme:
+        - qits:ci-run
+    get:
+      summary: "The recorded outputs of a screenshot render for the run's repository,\
+        \ a sources key and the run's renderer image (a run's own ci-run token only)"
+      operationId: getRunScreenshotRecord
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The record, with every run that wrote it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CiScreenshotRecordDto"
+        "400":
+          description: A bad key
+        "403":
+          description: The token is not this run's
+        "404":
+          description: "No such run, no record, no renderer digest on the run, or\
+            \ records are switched off"
+        "409":
+          description: "The run is not RUNNING, or the records for the key disagree"
+        "401":
+          description: Not Authorized
+      tags:
+      - Ci Screenshot Record Controller
+      security:
+      - SecurityScheme:
+        - qits:ci-run
   /ci/api/runs/{runId}/steps/{stepIndex}/reports/{kind}:
     put:
       summary: Submit a step's release report of one kind (a run's own ci-run token
@@ -1364,4 +1527,4 @@ paths:
         - qits:ci-run
 info:
   title: qits-ci API
-  version: 2026.1010.142433
+  version: 2026.1207.200921

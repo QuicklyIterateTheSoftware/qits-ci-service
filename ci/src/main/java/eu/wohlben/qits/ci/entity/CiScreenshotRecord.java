@@ -1,0 +1,53 @@
+package eu.wohlben.qits.ci.entity;
+
+import eu.wohlben.qits.eventstream.Uncaused;
+import io.quarkus.hibernate.orm.panache.PanacheEntityBase;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.time.Instant;
+import java.util.UUID;
+
+/**
+ * One run's record of a complete screenshot render (qits-3449): for its repository, a sources key
+ * and the renderer image, which content it produced. Unique per (run, key).
+ *
+ * <p>Every column but {@link #recordKey} comes from the run's own row, never from the caller.
+ *
+ * <p>{@code @Uncaused}: the run that wrote it carries the cause, as for {@link CiReport}.
+ */
+@Entity
+@Table(name = "screenshot_record")
+@Uncaused
+public class CiScreenshotRecord extends PanacheEntityBase {
+
+  @Id public UUID id;
+
+  @Column(name = "project_id", nullable = false)
+  public String projectId;
+
+  @Column(name = "repo_name", nullable = false)
+  public String repoName;
+
+  /** The sources key the run computed: 64 lowercase hex. */
+  @Column(name = "record_key", nullable = false, length = 64)
+  public String recordKey;
+
+  /** The ci-slot image the run's lease started with, pinned by digest. */
+  @Column(name = "renderer_image", nullable = false, columnDefinition = "text")
+  public String rendererImage;
+
+  @Column(name = "content_sha256", nullable = false, length = 64)
+  public String contentSha256;
+
+  @Column(name = "run_id", nullable = false)
+  public String runId;
+
+  /** The commit the run's worktree was made at (the fold, for an automation run). */
+  @Column(name = "commit_sha", nullable = false, length = 64)
+  public String commitSha;
+
+  @Column(name = "created_at", nullable = false)
+  public Instant createdAt;
+}

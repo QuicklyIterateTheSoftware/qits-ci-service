@@ -145,6 +145,16 @@ class GoldenMasterRecordingTest {
       "repository":"{repositoryName}","requestId":"{requestId}","foldSha":"{foldSha}",\
       "baseRef":"main","branch":"{branch}","commitPaths":["docs/"]}}""";
 
+  /** The body the screenshot record PUT sends: {@link ProviderStates#SCREENSHOT_RECORD}. */
+  private static final String SCREENSHOT_RECORD_BODY =
+      """
+      {"references":[\
+      {"path":".baselines/src/app/home/home.spec.ts/home-desktop.png.ref",\
+      "sha256":"1111111111111111111111111111111111111111111111111111111111111111","size":48213},\
+      {"path":".baselines/src/app/home/home.spec.ts/home-mobile.png.ref",\
+      "sha256":"2222222222222222222222222222222222222222222222222222222222222222","size":20117}],\
+      "files":[{"path":"src/testing/browser/routes.json","content":"eyJyb3V0ZXMiOlsiLyJdfQ=="}]}""";
+
   /**
    * Every (state, operation) a consumer reads. The first three are qits-landing-app's release request
    * page; the rest are qits-1149's: qits-bootstrap-cli, qits-platform-access-cli,
@@ -485,7 +495,39 @@ class GoldenMasterRecordingTest {
               202,
               """
               {"reason":"..."}"""),
-          read(ProviderStates.A_QUEUED_RUN_OF_THE_PROJECT, "getRun", "/ci/api/runs/{runId}"));
+          read(ProviderStates.A_QUEUED_RUN_OF_THE_PROJECT, "getRun", "/ci/api/runs/{runId}"),
+          // --- qits-3449: the CLI's screenshot records, read and written with the run's own token
+          new Interaction(
+              ProviderStates.A_RUNNING_QA_RUN_WITH_A_SCREENSHOT_RECORD,
+              "getRunScreenshotRecord",
+              "GET",
+              "/ci/api/runs/{runId}/screenshot-records/{key}",
+              Map.of(),
+              200,
+              null,
+              null,
+              BEARER),
+          new Interaction(
+              ProviderStates.A_RUNNING_QA_RUN_WITH_NO_SCREENSHOT_RECORD,
+              "getRunScreenshotRecord",
+              "GET",
+              "/ci/api/runs/{runId}/screenshot-records/{key}",
+              Map.of(),
+              404,
+              null,
+              null,
+              BEARER),
+          new Interaction(
+              ProviderStates.A_RUNNING_QA_RUN_WITH_NO_SCREENSHOT_RECORD,
+              "putRunScreenshotRecord",
+              "PUT",
+              "/ci/api/runs/{runId}/screenshot-records/{key}",
+              Map.of(),
+              200,
+              null,
+              SCREENSHOT_RECORD_BODY,
+              BEARER));
+
 
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final Pattern TEMPLATE_PARAM = Pattern.compile("\\{([A-Za-z][A-Za-z0-9]*)}");

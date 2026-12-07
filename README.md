@@ -2108,6 +2108,26 @@ capability-4 daemon: whose `InitProgress` stopped changing, or that was still no
 the output says which, with the last phase and bytes), a structured setup failure, a lost socket and a genuine step timeout are different recorded outcomes —
 none of them is "the step failed with exit −1".
 
+### Screenshot records
+
+A run that rendered its screenshots completely may record the outputs, so a later run with the same
+sources and renderer skips the render (qits-3449). Two APIs, both for the run's own ci-run token
+while the run is RUNNING (the binding of `putRunStepReport`):
+
+- `PUT /ci/api/runs/{runId}/screenshot-records/{key}` stores `{"references":[{path, sha256,
+  size}], "files":[{path, content (base64)}]}` (at most 16 MiB, 200,000 references, 100 files).
+  Only a release request's QA run or a `screenshot-baselines` automation may write. qits-ci takes
+  the repository, the commit (the fold, for an automation run), the run id and the renderer image
+  from the run's row. The renderer image is the ci-slot digest pinned by the run that started the
+  lease (a continued run follows `continuedFromRunId` back). No digest: 409.
+- `GET` the same path answers the record for the run's repository, the key and the run's renderer
+  image, with every run that wrote it. 404 none, 409 when two runs recorded different outputs.
+
+Content is stored once per hash, gzip-compressed (`screenshot_record_content`). Settings:
+`qits.ci.screenshot-records.enabled` (true; false answers every GET 404 and every PUT 409) and
+`qits.ci.screenshot-records.retention-days` (30; a daily job deletes older records and unused
+content).
+
 ## Following a run, stopping one, and asking again
 
 `GET /ci/api/runs/{runId}` is the whole live surface: while the run is `RUNNING` it carries a `live`

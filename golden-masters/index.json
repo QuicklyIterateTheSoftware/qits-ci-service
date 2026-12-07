@@ -1260,6 +1260,107 @@
       ]
     },
     {
+      "name": "a running release request QA run with a screenshot record",
+      "slug": "a-running-release-request-qa-run-with-a-screenshot-record",
+      "params": {
+        "authorization": "Bearer qits_tok_contract-ci-run",
+        "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repositoryId": "00000000-0000-4000-8000-000000000001",
+        "runId": "00000000-0000-4000-8000-000000000002",
+        "writerRunId": "00000000-0000-4000-8000-000000000003"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getRunScreenshotRecord",
+          "method": "GET",
+          "path": "/ci/api/runs/{runId}/screenshot-records/{key}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-release-request-qa-run-with-a-screenshot-record/getRunScreenshotRecord.json",
+          "frozen": {
+            "ids": [
+              "$.writers[*].runId"
+            ],
+            "instants": [
+              "$.writers[*].recordedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a running release request QA run with no screenshot record",
+      "slug": "a-running-release-request-qa-run-with-no-screenshot-record",
+      "params": {
+        "authorization": "Bearer qits_tok_contract-ci-run",
+        "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repositoryId": "00000000-0000-4000-8000-000000000001",
+        "runId": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getRunScreenshotRecord",
+          "method": "GET",
+          "path": "/ci/api/runs/{runId}/screenshot-records/{key}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "a-running-release-request-qa-run-with-no-screenshot-record/getRunScreenshotRecord.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putRunScreenshotRecord",
+          "method": "PUT",
+          "path": "/ci/api/runs/{runId}/screenshot-records/{key}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "references": [
+              {
+                "path": ".baselines/src/app/home/home.spec.ts/home-desktop.png.ref",
+                "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+                "size": 48213
+              },
+              {
+                "path": ".baselines/src/app/home/home.spec.ts/home-mobile.png.ref",
+                "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "size": 20117
+              }
+            ],
+            "files": [
+              {
+                "path": "src/testing/browser/routes.json",
+                "content": "eyJyb3V0ZXMiOlsiLyJdfQ=="
+              }
+            ]
+          },
+          "status": 200,
+          "file": "a-running-release-request-qa-run-with-no-screenshot-record/putRunScreenshotRecord.json",
+          "frozen": {
+            "ids": [
+              "$.runId"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a running run",
       "slug": "a-running-run",
       "params": {

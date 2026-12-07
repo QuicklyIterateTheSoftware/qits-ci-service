@@ -265,6 +265,36 @@
           "site" : "CiReportController.gateReports(String)"
         },
         {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
+          "kind" : "assembler",
+          "via" : null,
+          "site" : "CiScreenshotRecordController.get(String, String)"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto$Writer",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
+          "site" : "CiScreenshotRecordDto.writers()"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordStoredDto",
+          "kind" : "assembler",
+          "via" : null,
+          "site" : "CiScreenshotRecordController.put(String, String, InputStream)"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordSubmission$File",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
+          "site" : "CiScreenshotRecordDto.files()"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordSubmission$Reference",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
+          "site" : "CiScreenshotRecordDto.references()"
+        },
+        {
           "type" : "eu.wohlben.qits.ci.dto.CiStepDto",
           "kind" : "via",
           "via" : "eu.wohlben.qits.ci.dto.CiRunDto",
@@ -309,6 +339,14 @@
           "method" : "GET",
           "path" : "/runs/{runId}/reports/{reportId}",
           "dto" : "eu.wohlben.qits.ci.dto.CiReportDto",
+          "kind" : "returns",
+          "cardinality" : "single"
+        },
+        {
+          "operationId" : "getRunScreenshotRecord",
+          "method" : "GET",
+          "path" : "/runs/{runId}/screenshot-records/{key}",
+          "dto" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
           "kind" : "returns",
           "cardinality" : "single"
         },
@@ -359,6 +397,14 @@
           "dto" : "eu.wohlben.qits.ci.api.CiRunController$ListRunsResponse",
           "kind" : "returns",
           "cardinality" : "collection"
+        },
+        {
+          "operationId" : "putRunScreenshotRecord",
+          "method" : "PUT",
+          "path" : "/runs/{runId}/screenshot-records/{key}",
+          "dto" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordStoredDto",
+          "kind" : "returns",
+          "cardinality" : "single"
         },
         {
           "operationId" : "putRunStepReport",
@@ -458,6 +504,122 @@
           "path" : "/events/trigger",
           "dto" : "eu.wohlben.qits.ci.control.CiEventTriggerService$Arrival",
           "kind" : "body",
+          "cardinality" : "single"
+        }
+      ]
+    },
+    {
+      "entity" : "eu.wohlben.qits.ci.entity.CiScreenshotRecord",
+      "table" : "screenshot_record",
+      "marking" : "domain",
+      "reason" : null,
+      "projectionOf" : null,
+      "knownGap" : null,
+      "dtos" : [
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
+          "kind" : "mapper",
+          "via" : null,
+          "site" : "CiScreenshotRecords.answer(List, CiScreenshotRecordContent)"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto$Writer",
+          "kind" : "mapper",
+          "via" : null,
+          "site" : "CiScreenshotRecords.answer(List, CiScreenshotRecordContent)"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordStoredDto",
+          "kind" : "assembler",
+          "via" : null,
+          "site" : "CiScreenshotRecords.put(Binding, String, CiScreenshotRecordSubmission)"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordSubmission$File",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
+          "site" : "CiScreenshotRecordDto.files()"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordSubmission$Reference",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
+          "site" : "CiScreenshotRecordDto.references()"
+        }
+      ],
+      "operations" : [
+        {
+          "operationId" : "getRunScreenshotRecord",
+          "method" : "GET",
+          "path" : "/runs/{runId}/screenshot-records/{key}",
+          "dto" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
+          "kind" : "returns",
+          "cardinality" : "single"
+        },
+        {
+          "operationId" : "putRunScreenshotRecord",
+          "method" : "PUT",
+          "path" : "/runs/{runId}/screenshot-records/{key}",
+          "dto" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordStoredDto",
+          "kind" : "returns",
+          "cardinality" : "single"
+        }
+      ]
+    },
+    {
+      "entity" : "eu.wohlben.qits.ci.entity.CiScreenshotRecordContent",
+      "table" : "screenshot_record_content",
+      "marking" : "technical",
+      "reason" : "Deduplicated storage behind screenshot records; its lists are served through the record that names it, never on their own.",
+      "projectionOf" : null,
+      "knownGap" : null,
+      "dtos" : [
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
+          "kind" : "mapper",
+          "via" : null,
+          "site" : "CiScreenshotRecords.answer(List, CiScreenshotRecordContent)"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto$Writer",
+          "kind" : "mapper",
+          "via" : null,
+          "site" : "CiScreenshotRecords.answer(List, CiScreenshotRecordContent)"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordStoredDto",
+          "kind" : "assembler",
+          "via" : null,
+          "site" : "CiScreenshotRecords.put(Binding, String, CiScreenshotRecordSubmission)"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordSubmission$File",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
+          "site" : "CiScreenshotRecordDto.files()"
+        },
+        {
+          "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordSubmission$Reference",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
+          "site" : "CiScreenshotRecordDto.references()"
+        }
+      ],
+      "operations" : [
+        {
+          "operationId" : "getRunScreenshotRecord",
+          "method" : "GET",
+          "path" : "/runs/{runId}/screenshot-records/{key}",
+          "dto" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordDto",
+          "kind" : "returns",
+          "cardinality" : "single"
+        },
+        {
+          "operationId" : "putRunScreenshotRecord",
+          "method" : "PUT",
+          "path" : "/runs/{runId}/screenshot-records/{key}",
+          "dto" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordStoredDto",
+          "kind" : "returns",
           "cardinality" : "single"
         }
       ]

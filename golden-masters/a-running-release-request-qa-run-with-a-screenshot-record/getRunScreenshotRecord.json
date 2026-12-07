@@ -1,0 +1,30 @@
+{
+  "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "rendererImage": "registry.qits.example.test/qits/build-images/ci-slot@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "contentSha256": "619cd589de3d4000bdbf6124bf883447bbe0e0ad38c5060174c0bd0c229923df",
+  "writers": [
+    {
+      "runId": "00000000-0000-4000-8000-000000000003",
+      "commitSha": "0000000000000000000000000000000000000001",
+      "recordedAt": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "references": [
+    {
+      "path": ".baselines/src/app/home/home.spec.ts/home-desktop.png.ref",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "size": 48213
+    },
+    {
+      "path": ".baselines/src/app/home/home.spec.ts/home-mobile.png.ref",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "size": 20117
+    }
+  ],
+  "files": [
+    {
+      "path": "src/testing/browser/routes.json",
+      "content": "eyJyb3V0ZXMiOlsiLyJdfQ=="
+    }
+  ]
+}
