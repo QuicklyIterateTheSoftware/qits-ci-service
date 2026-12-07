@@ -1,6 +1,7 @@
 {
   "formatVersion": 1,
   "provider": "qits-ci",
+  "publishesRecorded": true,
   "states": [
     {
       "name": "a commit with a run in flight",
@@ -228,7 +229,10 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BuildStatusChanged"
+          ]
         }
       ]
     },
@@ -306,7 +310,10 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BuildStatusChanged"
+          ]
         }
       ]
     },
@@ -502,7 +509,10 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BuildStatusChanged"
+          ]
         }
       ]
     },
@@ -534,7 +544,10 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BuildStatusChanged"
+          ]
         }
       ]
     },
@@ -565,7 +578,10 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BuildStatusChanged"
+          ]
         }
       ]
     },
@@ -672,7 +688,10 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BuildStatusChanged"
+          ]
         }
       ]
     },
@@ -816,7 +835,10 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BuildStatusChanged"
+          ]
         }
       ]
     },
@@ -939,7 +961,10 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BuildStatusChanged"
+          ]
         }
       ]
     },
@@ -1258,7 +1283,10 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BuildStatusChanged"
+          ]
         },
         {
           "operationId": "getRun",
@@ -1366,7 +1394,10 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BuildStatusChanged"
+          ]
         },
         {
           "operationId": "getRun",

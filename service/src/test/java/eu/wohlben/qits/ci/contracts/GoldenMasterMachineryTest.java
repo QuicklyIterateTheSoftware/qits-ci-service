@@ -1,12 +1,18 @@
 package eu.wohlben.qits.ci.contracts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -162,5 +168,51 @@ class GoldenMasterMachineryTest {
     assertEquals(
         Map.of("s", Map.of("eventId", f(1))),
         GoldenMasterRecordingTest.committedParams(dir.resolve("index.json")));
+  }
+
+  // --- publishes (qits-3315) -------------------------------------------------------------------
+
+  @Test
+  void anOperationThatPublishedNothingHasNoPublishesKey() {
+    ObjectNode operation = JsonNodeFactory.instance.objectNode();
+    GoldenMasterRecordingTest.putPublishes(operation, List.of());
+    assertFalse(operation.has("publishes"));
+  }
+
+  @Test
+  void publishesAreTheSortedDistinctNames() throws Exception {
+    ObjectNode operation = JsonNodeFactory.instance.objectNode();
+    GoldenMasterRecordingTest.putPublishes(
+        operation, List.of("BuildStatusChanged", "BuildFailed", "BuildStatusChanged"));
+    assertEquals(json("[\"BuildFailed\",\"BuildStatusChanged\"]"), operation.get("publishes"));
+  }
+
+  @Test
+  void theCommittedIndexSaysPublishesAreRecordedAndEveryListIsSortedAndNonEmpty()
+      throws Exception {
+    JsonNode index =
+        JSON.readTree(
+            GoldenFiles.repositoryRoot().resolve("golden-masters").resolve("index.json").toFile());
+    List<String> keys = new ArrayList<>();
+    index.fieldNames().forEachRemaining(keys::add);
+    assertEquals(List.of("formatVersion", "provider", "publishesRecorded", "states"), keys);
+    assertEquals(1, index.get("formatVersion").asInt());
+    assertTrue(index.get("publishesRecorded").booleanValue());
+    for (JsonNode state : index.get("states")) {
+      for (JsonNode operation : state.get("operations")) {
+        if (!operation.has("publishes")) {
+          continue;
+        }
+        String where = state.get("slug").asText() + "/" + operation.get("operationId").asText();
+        JsonNode publishes = operation.get("publishes");
+        assertTrue(publishes.isArray() && !publishes.isEmpty(), where + ": empty publishes");
+        List<String> names = new ArrayList<>();
+        for (JsonNode name : publishes) {
+          assertTrue(name.isTextual() && !name.asText().isBlank(), where + ": " + name);
+          names.add(name.asText());
+        }
+        assertEquals(names.stream().distinct().sorted().toList(), names, where);
+      }
+    }
   }
 }
