@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import eu.wohlben.qits.ci.control.CiScreenshotRecords;
 import eu.wohlben.qits.ci.control.CiSlot;
+import eu.wohlben.qits.ci.control.CiSourceChanges;
 import eu.wohlben.qits.ci.entity.CiRun;
 import eu.wohlben.qits.ci.entity.CiRunPhase;
 import eu.wohlben.qits.ci.entity.CiRunStatus;
@@ -37,15 +38,20 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * The screenshot record APIs (qits-3449): the run binding, who may write, the key bound to the
- * claimed sources tree and script, conflicting writes, the path allowlist, the server-derived
- * fields, the renderer of a continued run, dedupe, the lookup and retention. Runs on {@code
+ * The screenshot record APIs (qits-3449): the run binding, who may write, the key check, the path
+ * allowlist, the server-derived fields, the renderer of a continued run, the sources check against a
+ * stubbed git host, disagreements, dedupe and retention. Runs on {@code
  * MachineGuardTest}'s profile, so it costs no extra Quarkus start.
  */
 @QuarkusTest
@@ -103,11 +109,15 @@ class CiScreenshotRecordSurfaceTest {
 
   private int minute;
 
+  private ScriptedGitHost gitHost;
+
   @BeforeEach
   void seed() {
     project = "screenshot-project-" + UUID.randomUUID();
     tokens = new ScriptedRunTokens(RUN_SUBJECT);
     QuarkusMock.installMockForType(tokens, RunCommissions.class);
+    gitHost = new ScriptedGitHost();
+    QuarkusMock.installMockForType(gitHost, eu.wohlben.qits.ci.githost.HttpGitHostChanges.class);
   }
 
   @AfterEach
@@ -128,7 +138,7 @@ class CiScreenshotRecordSurfaceTest {
   @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
   @OidcSecurity(
       claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
-  void aQaRunRecordsAndAnotherRunOfTheRepositoryReadsItBack() {
+  void aRunAtTheWritersCommitReadsItWithoutAskingTheGitHost() {
     CiRun writer = qaRun(CiRunStatus.RUNNING, DIGEST);
     // Identifying fields in the body are ignored: the run's row wins.
     String body =
@@ -142,8 +152,10 @@ class CiScreenshotRecordSurfaceTest {
         .body("rendererImage", equalTo(DIGEST))
         .body("references", equalTo(2))
         .body("files", equalTo(1));
+    assertEquals(records.kindScriptSha256(), recordRows.list("runId", writer.id).get(0).kindScriptSha256);
 
-    CiRun reader = qaRun(CiRunStatus.RUNNING, DIGEST);
+    // Any running run of the repository may read: here a release run at the same commit.
+    CiRun reader = runAt("SCMRelease", "{}", writer.commitSha);
     get(reader, KEY)
         .statusCode(200)
         .body("key", equalTo(KEY))
@@ -161,19 +173,93 @@ class CiScreenshotRecordSurfaceTest {
         .body("references[1].path", equalTo(REF_B))
         .body("files[0].path", equalTo(ROUTES))
         .body("files[0].content", equalTo("e30="));
+    assertEquals(0, gitHost.calls.size());
   }
 
   @Test
   @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
   @OidcSecurity(
       claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
-  void aScreenshotBaselinesAutomationRecordsAtItsFoldAndItsRequestsQaRunReadsIt() {
-    String fold = "f".repeat(40);
-    CiRun automation = automation(fold, "\"" + RR_1 + "\"");
-    put(automation, KEY, BODY).statusCode(200).body("commitSha", equalTo(fold));
-    get(qaRun(CiRunStatus.RUNNING, DIGEST, RR_1), KEY)
+  void aCommitThatChangedOnlyOutputsIsServed() {
+    CiRun writer = qaRun(CiRunStatus.RUNNING, DIGEST);
+    put(writer, KEY, BODY).statusCode(200);
+    // Another release request's QA run, at another commit.
+    CiRun reader = qaRun(CiRunStatus.RUNNING, DIGEST, RR_2);
+    gitHost.answer(
+        reader.commitSha,
+        writer.commitSha,
+        changes(
+            false,
+            change(REF_A, null, "100644", "100644"),
+            change(
+                ".baselines/src/testing/browser/freezes/y.json.ref",
+                ".baselines/src/testing/browser/freezes/x.json.ref",
+                "100644",
+                "100644"),
+            change("src/testing/browser/routes.json", null, "100644", "100644"),
+            change("src/testing/browser/renderer.txt", null, null, "100644")));
+    get(reader, KEY)
         .statusCode(200)
-        .body("releaseBranch", equalTo(RR_1))
+        .body("writers.size()", equalTo(1))
+        .body("writers[0].runId", equalTo(writer.id));
+    assertEquals(List.of(reader.commitSha + ".." + writer.commitSha), gitHost.calls);
+  }
+
+  @Test
+  @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
+  @OidcSecurity(
+      claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
+  void anythingButOutputOnlyChangesIsNotServed() {
+    CiRun writer = qaRun(CiRunStatus.RUNNING, DIGEST);
+    put(writer, KEY, BODY).statusCode(200);
+    CiRun reader = qaRun(CiRunStatus.RUNNING, DIGEST);
+    Map<String, Optional<CiSourceChanges.Changes>> answers = new LinkedHashMap<>();
+    answers.put("a source file", changes(false, change("src/app/chip.ts", null, "100644", "100644")));
+    answers.put("package-lock.json", changes(false, change("package-lock.json", null, "100644", "100644")));
+    answers.put(".config", changes(false, change(".config/qits/release.yml", null, "100644", "100644")));
+    answers.put("a source renamed into the outputs",
+        changes(false, change("src/__screenshots__/x.ts", "src/app/x.ts", "100644", "100644")));
+    answers.put("a gitlink", changes(false, change("lib/__screenshots__/sub", null, "160000", "160000")));
+    answers.put("truncated", changes(true, change(REF_A, null, "100644", "100644")));
+    answers.put("an error or no git host", Optional.empty());
+    for (Map.Entry<String, Optional<CiSourceChanges.Changes>> answer : answers.entrySet()) {
+      gitHost.answers.put(reader.commitSha + ".." + writer.commitSha, answer.getValue());
+      assertEquals(404, get(reader, KEY).extract().statusCode(), answer.getKey());
+    }
+    get(reader, KEY).statusCode(404).body("message", equalTo("no screenshot record of these sources"));
+  }
+
+  @Test
+  @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
+  @OidcSecurity(
+      claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
+  void aPlantedRecordIsNotServed() {
+    // A QA run claims the key of other sources; the reader's diff shows a source change.
+    CiRun planter = qaRun(CiRunStatus.RUNNING, DIGEST);
+    put(planter, KEY, refBody(REF_A, "6".repeat(64), 6)).statusCode(200);
+    CiRun reader = qaRun(CiRunStatus.RUNNING, DIGEST);
+    gitHost.answer(
+        reader.commitSha,
+        planter.commitSha,
+        changes(false, change("src/app/chip.ts", null, "100644", "100644")));
+    get(reader, KEY).statusCode(404);
+  }
+
+  @Test
+  @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
+  @OidcSecurity(
+      claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
+  void aScreenshotBaselinesAutomationRecordsAtItsFold() {
+    String fold = "f".repeat(40);
+    CiRun automation =
+        run("ReleaseRequestAutomation",
+            "{\"kind\":\"screenshot-baselines\",\"foldSha\":\"" + fold
+                + "\",\"baseRef\":\"release/screenshot-app-rr-1\"}",
+            CiRunStatus.RUNNING, DIGEST, null);
+    put(automation, KEY, BODY).statusCode(200).body("commitSha", equalTo(fold));
+    // The request's QA run at the fold reads it.
+    get(runAt(QA_TRIGGER, "{}", fold), KEY)
+        .statusCode(200)
         .body("writers[0].runId", equalTo(automation.id))
         .body("writers[0].commitSha", equalTo(fold));
 
@@ -185,44 +271,6 @@ class CiScreenshotRecordSurfaceTest {
         .body("message", containsString("screenshot-baselines"));
     CiRun release = run("SCMRelease", "{}", CiRunStatus.RUNNING, DIGEST, null);
     put(release, KEY, BODY).statusCode(403);
-    // A run that belongs to no release request reads nothing.
-    get(release, KEY).statusCode(404).body("message", containsString("names no release request"));
-  }
-
-  @Test
-  @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
-  @OidcSecurity(
-      claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
-  void anAutomationWithoutAReleaseBaseRefIs409() {
-    put(automation("f".repeat(40), null), KEY, BODY)
-        .statusCode(409)
-        .body("message", equalTo("the run names no release request"));
-    put(automation("f".repeat(40), "\"main\""), KEY, BODY).statusCode(409);
-    put(automation("f".repeat(40), "\"release/\""), KEY, BODY).statusCode(409);
-    assertEquals(0, recordRows.count("projectId", project));
-  }
-
-  @Test
-  @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
-  @OidcSecurity(
-      claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
-  void recordsNeverCrossReleaseRequests() {
-    CiRun first = qaRun(CiRunStatus.RUNNING, DIGEST, RR_1);
-    String a = put(first, KEY, BODY).statusCode(200).extract().path("contentSha256");
-    // Another request's QA run with the same key finds nothing.
-    CiRun second = qaRun(CiRunStatus.RUNNING, DIGEST, RR_2);
-    get(second, KEY).statusCode(404);
-    // And may record other outputs under the key, which rr-1 does not see.
-    String other = refBody(REF_A, "3".repeat(64), 3);
-    String b = put(second, KEY, other).statusCode(200).extract().path("contentSha256");
-    get(qaRun(CiRunStatus.RUNNING, DIGEST, RR_1), KEY)
-        .statusCode(200)
-        .body("contentSha256", equalTo(a))
-        .body("releaseBranch", equalTo(RR_1));
-    get(qaRun(CiRunStatus.RUNNING, DIGEST, RR_2), KEY)
-        .statusCode(200)
-        .body("contentSha256", equalTo(b))
-        .body("releaseBranch", equalTo(RR_2));
   }
 
   @Test
@@ -231,13 +279,43 @@ class CiScreenshotRecordSurfaceTest {
       claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
   void aBranchBuildCannotPlantARecord() {
     CiRun branchBuild = run(null, null, CiRunStatus.RUNNING, DIGEST, null);
-    branchBuild.triggerType = CiTriggerType.POST_RECEIVE;
     QuarkusTransaction.requiringNew()
         .run(() -> runs.update("triggerType = ?1 where id = ?2", CiTriggerType.POST_RECEIVE,
             branchBuild.id));
     put(branchBuild, KEY, BODY).statusCode(403);
-    get(qaRun(CiRunStatus.RUNNING, DIGEST), KEY).statusCode(404);
+    get(runAt(QA_TRIGGER, "{}", branchBuild.commitSha), KEY).statusCode(404);
     assertEquals(0, recordRows.count("projectId", project));
+  }
+
+  @Test
+  @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
+  @OidcSecurity(
+      claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
+  void anotherKindScriptIsNotServed() {
+    CiRun writer = qaRun(CiRunStatus.RUNNING, DIGEST);
+    put(writer, KEY, BODY).statusCode(200);
+    QuarkusTransaction.requiringNew()
+        .run(() -> recordRows.update(
+            "kindScriptSha256 = ?1 where runId = ?2", "0".repeat(64), writer.id));
+    get(runAt(QA_TRIGGER, "{}", writer.commitSha), KEY).statusCode(404);
+  }
+
+  @Test
+  @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
+  @OidcSecurity(
+      claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
+  void aContinuedRunRecordsTheRendererItsLeaseStartedWith() {
+    CiRun starter = qaRun(CiRunStatus.SUCCESS, OTHER_DIGEST, false);
+    CiRun middle = run("SCMRelease", "{}", CiRunStatus.SUCCESS, DIGEST, starter.id, false);
+    CiRun continued = run(QA_TRIGGER, "{}", CiRunStatus.RUNNING, DIGEST, middle.id);
+    put(continued, KEY, BODY).statusCode(200).body("rendererImage", equalTo(OTHER_DIGEST));
+    // A run at the same commit whose own lease pinned DIGEST does not find it.
+    CiRun sameCommitOtherRenderer = runAt(QA_TRIGGER, "{}", continued.commitSha);
+    get(sameCommitOtherRenderer, KEY).statusCode(404);
+    CiRun sameRenderer = qaRun(CiRunStatus.RUNNING, OTHER_DIGEST);
+    QuarkusTransaction.requiringNew()
+        .run(() -> runs.update("commitSha = ?1 where id = ?2", continued.commitSha, sameRenderer.id));
+    get(sameRenderer, KEY).statusCode(200);
   }
 
   @Test
@@ -279,21 +357,7 @@ class CiScreenshotRecordSurfaceTest {
     put(none, KEY, BODY).statusCode(409);
   }
 
-  @Test
-  @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
-  @OidcSecurity(
-      claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
-  void aContinuedRunRecordsTheRendererItsLeaseStartedWith() {
-    CiRun starter = qaRun(CiRunStatus.SUCCESS, OTHER_DIGEST, false);
-    CiRun middle = run("SCMRelease", "{}", CiRunStatus.SUCCESS, DIGEST, starter.id, false);
-    CiRun continued = run(QA_TRIGGER, "{}", CiRunStatus.RUNNING, DIGEST, middle.id);
-    put(continued, KEY, BODY).statusCode(200).body("rendererImage", equalTo(OTHER_DIGEST));
-    // A run of the same repository whose own lease pinned DIGEST does not find it.
-    get(qaRun(CiRunStatus.RUNNING, DIGEST), KEY).statusCode(404);
-    get(qaRun(CiRunStatus.RUNNING, OTHER_DIGEST), KEY).statusCode(200);
-  }
-
-  // --- the body -----------------------------------------------------------------------------------
+  // --- the body ---------------------------------------------------------------------------------
 
   @Test
   @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
@@ -363,15 +427,15 @@ class CiScreenshotRecordSurfaceTest {
     assertEquals(0, recordRows.count("projectId", project));
   }
 
-  // --- conflicts and dedupe -------------------------------------------------------------------
+  // --- disagreements and dedupe ---------------------------------------------------------------
 
   @Test
   @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
   @OidcSecurity(
       claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
-  void contentIsStoredOnceAndOtherOutputsForAHeldKeyAreRefused() {
+  void contentIsStoredOnceAndEachRunKeepsItsOwnRow() {
     CiRun first = qaRun(CiRunStatus.RUNNING, DIGEST);
-    CiRun second = qaRun(CiRunStatus.RUNNING, DIGEST);
+    CiRun second = runAt(QA_TRIGGER, "{}", first.commitSha);
     String a = put(first, KEY, BODY).statusCode(200).extract().path("contentSha256");
     // The same outputs in another order are the same content, and a second writer.
     String reordered =
@@ -381,50 +445,74 @@ class CiScreenshotRecordSurfaceTest {
     String b = put(second, KEY, reordered).statusCode(200).extract().path("contentSha256");
     assertEquals(a, b);
     assertEquals(1, contents.count("contentSha256", a));
-    // The same run again with the same outputs keeps one row.
+    // The same run again keeps one row.
     put(first, KEY, BODY).statusCode(200);
     assertEquals(1, recordRows.count("runId", first.id));
     get(first, KEY).statusCode(200).body("writers.size()", equalTo(2));
-
-    // Another QA run with other references for the held key: 409, nothing stored.
-    CiRun third = qaRun(CiRunStatus.RUNNING, DIGEST);
-    String other = refBody(REF_A, "3".repeat(64), 3);
-    put(third, KEY, other)
-        .statusCode(409)
-        .body("message", containsString("already holds other outputs"))
-        .body("message", containsString(a));
-    assertEquals(0, recordRows.count("runId", third.id));
-    // A run that already wrote may not change its outputs either.
-    put(first, KEY, other).statusCode(409);
-    List<CiScreenshotRecord> rows = recordRows.list("runId", first.id);
-    assertEquals(1, rows.size());
-    assertEquals(a, rows.get(0).contentSha256);
-    // The record reads back unchanged.
-    get(third, KEY)
-        .statusCode(200)
-        .body("contentSha256", equalTo(a))
-        .body("writers.size()", equalTo(2))
-        .body("references[0].sha256", equalTo("1".repeat(64)));
-    // The same outputs under another renderer are another record.
-    CiRun elsewhere = qaRun(CiRunStatus.RUNNING, OTHER_DIGEST);
-    put(elsewhere, KEY, other).statusCode(200);
   }
 
   @Test
   @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
   @OidcSecurity(
       claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
-  void rowsThatDisagreeAreStillRefusedOnRead() {
+  void aRunReplacesOnlyItsOwnRow() {
+    CiRun run = qaRun(CiRunStatus.RUNNING, DIGEST);
+    put(run, KEY, BODY).statusCode(200);
+    String other = refBody(REF_A, "3".repeat(64), 3);
+    String c = put(run, KEY, other).statusCode(200).extract().path("contentSha256");
+    List<CiScreenshotRecord> rows = recordRows.list("runId", run.id);
+    assertEquals(1, rows.size());
+    assertEquals(c, rows.get(0).contentSha256);
+  }
+
+  @Test
+  @TestSecurity(user = RUN_SUBJECT, roles = {"qits:ci-run"})
+  @OidcSecurity(
+      claims = {@Claim(key = "aud", value = OWN_AUDIENCE), @Claim(key = "sub", value = RUN_SUBJECT)})
+  void twoVerifiedWritersThatDisagreeBlockReuse() {
     CiRun first = qaRun(CiRunStatus.RUNNING, DIGEST);
-    put(first, KEY, BODY).statusCode(200);
-    // Bypass the write check, as a row written before it would.
-    CiRun second = qaRun(CiRunStatus.RUNNING, OTHER_DIGEST);
-    put(second, KEY, refBody(REF_A, "3".repeat(64), 3)).statusCode(200);
-    QuarkusTransaction.requiringNew()
-        .run(() -> recordRows.update("rendererImage = ?1 where runId = ?2", DIGEST, second.id));
-    get(first, KEY)
-        .statusCode(409)
-        .body("message", containsString("the screenshot records for this key disagree"));
+    String a = put(first, KEY, BODY).statusCode(200).extract().path("contentSha256");
+    CiRun second = qaRun(CiRunStatus.RUNNING, DIGEST);
+    List<String> warnings = new CopyOnWriteArrayList<>();
+    Handler capture =
+        new Handler() {
+          @Override
+          public void publish(LogRecord record) {
+            if (record.getLevel().intValue() >= Level.WARNING.intValue()) {
+              warnings.add(String.valueOf(record.getMessage()) + " " + java.util.Arrays.toString(record.getParameters()));
+            }
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    java.util.logging.Logger log = java.util.logging.Logger.getLogger(CiScreenshotRecords.class.getName());
+    log.addHandler(capture);
+    try {
+      put(second, KEY, refBody(REF_A, "3".repeat(64), 3))
+          .statusCode(409)
+          .body("message", containsString("recorded, but other outputs are recorded for this key"))
+          .body("message", containsString(first.id));
+      // Stored all the same, so the disagreement blocks reuse.
+      assertEquals(1, recordRows.count("runId", second.id));
+      assertEquals(1, recordRows.count("runId", first.id));
+      // A reader whose sources match both writers.
+      CiRun reader = runAt(QA_TRIGGER, "{}", first.commitSha);
+      gitHost.answer(
+          reader.commitSha, second.commitSha, changes(false, change(REF_A, null, "100644", "100644")));
+      get(reader, KEY)
+          .statusCode(409)
+          .body("message", containsString("the screenshot records of these sources disagree"))
+          .body("message", containsString(a));
+    } finally {
+      log.removeHandler(capture);
+    }
+    assertTrue(
+        warnings.stream().anyMatch(w -> w.contains(first.id) && w.contains(second.id)),
+        warnings.toString());
   }
 
   // --- retention ------------------------------------------------------------------------------
@@ -467,8 +555,7 @@ class CiScreenshotRecordSurfaceTest {
   // --- helpers --------------------------------------------------------------------------------
 
   private CiScreenshotRecords.Binding binding(CiRun run) {
-    return new CiScreenshotRecords.Binding(
-        run.id, project, run.repoName, run.commitSha, DIGEST, run.branch);
+    return new CiScreenshotRecords.Binding(run.id, project, run.repoName, run.commitSha, DIGEST);
   }
 
   private static String body(String tree, String refs, String files) {
@@ -505,6 +592,10 @@ class CiScreenshotRecordSurfaceTest {
     return qaRun(status, pin, true);
   }
 
+  private CiRun qaRun(CiRunStatus status, String pin, boolean bound) {
+    return run(QA_TRIGGER, "{}", status, pin, null, bound);
+  }
+
   private CiRun qaRun(CiRunStatus status, String pin, String branch) {
     CiRun run = qaRun(status, pin, true);
     run.branch = branch;
@@ -513,20 +604,45 @@ class CiScreenshotRecordSurfaceTest {
     return run;
   }
 
-  /** A RUNNING screenshot-baselines automation run at {@code fold}; {@code baseRef} is JSON or null. */
-  private CiRun automation(String fold, String baseRef) {
-    return run(
-        "ReleaseRequestAutomation",
-        "{\"kind\":\"screenshot-baselines\",\"foldSha\":\"" + fold + "\""
-            + (baseRef == null ? "" : ",\"baseRef\":" + baseRef)
-            + "}",
-        CiRunStatus.RUNNING,
-        DIGEST,
-        null);
+  /** A RUNNING run of {@code trigger}, bound and pinned to DIGEST, at {@code commit}. */
+  private CiRun runAt(String trigger, String payload, String commit) {
+    CiRun run = run(trigger, payload, CiRunStatus.RUNNING, DIGEST, null);
+    run.commitSha = commit;
+    QuarkusTransaction.requiringNew()
+        .run(() -> runs.update("commitSha = ?1 where id = ?2", commit, run.id));
+    return run;
   }
 
-  private CiRun qaRun(CiRunStatus status, String pin, boolean bound) {
-    return run(QA_TRIGGER, "{}", status, pin, null, bound);
+  private static CiSourceChanges.Change change(
+      String path, String oldPath, String oldMode, String newMode) {
+    return new CiSourceChanges.Change(path, oldPath, oldMode, newMode);
+  }
+
+  private static Optional<CiSourceChanges.Changes> changes(
+      boolean truncated, CiSourceChanges.Change... files) {
+    return Optional.of(new CiSourceChanges.Changes(List.of(files), truncated));
+  }
+
+  /**
+   * The git host's changes, scripted per (commit, parent); unknown pairs answer nothing. A subclass
+   * of the client, as {@code QuarkusMock} needs; {@code @Vetoed} so it is no second bean.
+   */
+  @jakarta.enterprise.inject.Vetoed
+  static final class ScriptedGitHost extends eu.wohlben.qits.ci.githost.HttpGitHostChanges {
+
+    final Map<String, Optional<Changes>> answers = new java.util.concurrent.ConcurrentHashMap<>();
+
+    final List<String> calls = new CopyOnWriteArrayList<>();
+
+    void answer(String commit, String parent, Optional<Changes> changes) {
+      answers.put(commit + ".." + parent, changes);
+    }
+
+    @Override
+    public Optional<Changes> between(String repoId, String commit, String parent) {
+      calls.add(commit + ".." + parent);
+      return answers.getOrDefault(commit + ".." + parent, Optional.empty());
+    }
   }
 
   private CiRun run(

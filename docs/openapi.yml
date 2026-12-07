@@ -324,8 +324,6 @@ components:
           type: string
         rendererImage:
           type: string
-        releaseBranch:
-          type: string
         sourcesTree:
           type: string
         scriptSha256:
@@ -1441,9 +1439,9 @@ paths:
         "404":
           description: No such run
         "409":
-          description: "The run is not RUNNING, names no release request or repository,\
-            \ pinned no renderer digest, records are switched off, or the key already\
-            \ holds other outputs"
+          description: "The run is not RUNNING, names no repository, pinned no renderer\
+            \ digest, or records are switched off; or the record was stored but other\
+            \ outputs are recorded for the key"
         "413":
           description: The body is larger than 16 MiB
         "401":
@@ -1470,7 +1468,8 @@ paths:
           type: string
       responses:
         "200":
-          description: "The record, with every run that wrote it"
+          description: "The record, with every run that wrote it at a commit with\
+            \ these sources"
           content:
             application/json:
               schema:
@@ -1480,10 +1479,10 @@ paths:
         "403":
           description: The token is not this run's
         "404":
-          description: "No such run, no record, no release request or renderer digest\
+          description: "No such run, no record of these sources, no renderer digest\
             \ on the run, or records are switched off"
         "409":
-          description: "The run is not RUNNING, or the records for the key disagree"
+          description: "The run is not RUNNING, or the records of these sources disagree"
         "401":
           description: Not Authorized
       tags:

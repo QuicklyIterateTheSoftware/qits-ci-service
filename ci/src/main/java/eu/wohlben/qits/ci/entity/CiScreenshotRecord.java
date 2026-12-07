@@ -48,9 +48,9 @@ public class CiScreenshotRecord extends PanacheEntityBase {
   @Column(name = "commit_sha", nullable = false, length = 64)
   public String commitSha;
 
-  /** The writer's release request, as its backing branch. A record serves only that request. */
-  @Column(name = "release_branch", nullable = false)
-  public String releaseBranch;
+  /** sha256 of the screenshot-baselines kind file of the qits-ci that stored the row. */
+  @Column(name = "kind_script_sha256", nullable = false, length = 64)
+  public String kindScriptSha256;
 
   /** The sources tree the writer claimed; the key is derived from it and {@link #scriptSha256}. */
   @Column(name = "sources_tree", nullable = false, length = 64)

@@ -2110,9 +2110,9 @@ none of them is "the step failed with exit −1".
 
 ### Screenshot records
 
-A run that rendered its screenshots completely may record the outputs, so a later run of the same
-release request with the same sources and renderer skips the render (qits-3449). Two APIs, both for
-the run's own ci-run token while the run is RUNNING (the binding of `putRunStepReport`):
+A run that rendered its screenshots completely may record the outputs, so a later run with the same
+sources, kind script and renderer skips the render (qits-3449). Two APIs, both for the run's own
+ci-run token while the run is RUNNING (the binding of `putRunStepReport`):
 
 - `PUT /ci/api/runs/{runId}/screenshot-records/{key}` stores `{"sourcesTree", "scriptSha256",
   "references":[{path, sha256, size}], "files":[{path, content (base64)}]}`. The key must be
@@ -2120,18 +2120,31 @@ the run's own ci-run token while the run is RUNNING (the binding of `putRunStepR
   `.ref` files under `.baselines/` in `__screenshots__/` or `testing/browser/freezes/`; files must be
   `testing/browser/routes.json` or `renderer.txt`; no `.git*`, `node_modules` or `.config` segment.
   At most 16 MiB, 200,000 references, 10 files of 4 MiB each. Only a release request's QA run or a
-  `screenshot-baselines` automation may write. qits-ci takes the repository, the release request
-  (the QA run's branch, or the automation's `baseRef`; it must start with `release/`), the commit
-  (the fold, for an automation run), the run id and the renderer image from the run's row. The
-  renderer image is the ci-slot digest pinned by the run that started the lease (a continued run
-  follows `continuedFromRunId` back). Other outputs for a key that already holds some: 409, nothing
-  stored.
-- `GET` the same path answers the record for the run's repository, release request, key and
-  renderer image, with every run that wrote it. 404 none, 409 when rows disagree.
+  `screenshot-baselines` automation may write. Each run keeps one row per key and replaces only its
+  own. A write whose outputs differ from another run's for the same key is stored all the same and
+  answered 409, so the disagreement blocks reuse.
+- `GET` the same path answers the record for the reading run, with the runs that wrote it. Any
+  running run of the repository may read. 404 when no row is verified, 409 when verified rows
+  disagree.
 
-**Records are scoped to one release request** because qits-ci cannot compute a commit's tree
-itself: it cannot check that another request's sources match the key, so it never serves a record
-across requests. The reader (the CLI) checks that the writer's commit has the claimed tree.
+**What qits-ci checks itself**, never taking the run's word for it:
+
+- **Sources**: at read time, a row counts only when its writer's commit (from the writer's run
+  row: its commit, or the automation's fold) has the reader's sources. Same commit, or the git
+  host's diff of the two commits (`GET /githost/api/repositories/{repoId}/commits/{reader}/changes?
+  parent={writer}`) changes nothing but output paths (`**/__screenshots__/**`,
+  `**/testing/browser/freezes/**`, `**/testing/browser/{routes.json,renderer.txt}`), no gitlink,
+  and is not truncated. Anything else, a git host error included, is not verified. At most 8 writer
+  commits are checked per read.
+- **Script**: `kind_script_sha256`, the sha256 of the `screenshot-baselines` kind file packaged in
+  this qits-ci, stored at write time. Rows of another kind file are not served.
+- **Renderer**: the ci-slot digest pinned by the run that started the lease (a continued run
+  follows `continuedFromRunId` back). No digest, no record.
+
+`sourcesTree` and `scriptSha256` stay the writer's claims, checked only against the key. **What
+stays repository-controlled** is what QA already trusts: the repository's own code at those
+sources, which the render runs and which can write any output, and what the writer uploads as the
+outputs of its render.
 
 Content is stored once per hash, gzip-compressed (`screenshot_record_content`). Settings:
 `qits.ci.screenshot-records.enabled` (true; false answers every GET 404 and every PUT 409) and

@@ -42,9 +42,10 @@ import org.jboss.logging.Logger;
  *
  * <p>Both APIs take only the run's own ci-run token, while the run is RUNNING, checked as {@code
  * CiReportController.submit} checks it: a bad key 400, an unknown run 404, another run's token 403,
- * a run not running 409. Repository, release request, commit, run id and renderer image all come
- * from the run's row; the caller sends only the key, its sources tree and script, and the outputs. A
- * record serves only runs of the release request that wrote it.
+ * a run not running 409. Repository, commit, run id and renderer image all come from the run's row,
+ * and the kind script's hash from this qits-ci; the caller sends only the key, its sources tree and
+ * script (checked against the key) and the outputs. A read serves a row only when the git host's
+ * diff of the writer's and the reader's commits changes nothing but outputs.
  */
 @Path("/runs")
 @Produces(MediaType.APPLICATION_JSON)
@@ -54,8 +55,6 @@ public class CiScreenshotRecordController {
 
   /** The largest body accepted: 16 MiB. */
   static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
-
-  static final String NO_RELEASE_REQUEST = "the run names no release request";
 
   static final String NO_DIGEST =
       "the run pinned no renderer image digest, so its screenshots cannot be recorded";
@@ -95,8 +94,8 @@ public class CiScreenshotRecordController {
   @APIResponse(
       responseCode = "409",
       description =
-          "The run is not RUNNING, names no release request or repository, pinned no renderer"
-              + " digest, records are switched off, or the key already holds other outputs")
+          "The run is not RUNNING, names no repository, pinned no renderer digest, or records are"
+              + " switched off; or the record was stored but other outputs are recorded for the key")
   @APIResponse(responseCode = "413", description = "The body is larger than 16 MiB")
   public CiScreenshotRecordStoredDto put(
       @PathParam("runId") String runId, @PathParam("key") String key, InputStream body) {
@@ -111,10 +110,6 @@ public class CiScreenshotRecordController {
               + " may not record screenshots: only a release request's QA run"
               + " (ReleaseRequestChanged) or a screenshot-baselines automation may");
     }
-    String releaseBranch = records.releaseBranchOf(run);
-    if (releaseBranch == null) {
-      throw new ConflictException(NO_RELEASE_REQUEST);
-    }
     requireRepository(run, true);
     String renderer = records.rendererImageOf(run);
     if (renderer == null) {
@@ -124,8 +119,20 @@ public class CiScreenshotRecordController {
     CiScreenshotRecords.requireKey(key, submission);
     CiScreenshotRecords.Binding binding =
         new CiScreenshotRecords.Binding(
-            run.id, run.projectId, run.repoName, commitOf(run), renderer, releaseBranch);
-    return records.put(binding, key, submission);
+            run.id, run.projectId, run.repoName, commitOf(run), renderer);
+    CiScreenshotRecords.Stored stored = records.put(binding, key, submission);
+    if (stored.disagreeing() != null) {
+      throw new ConflictException(
+          "recorded, but other outputs are recorded for this key; it is not reused while they"
+              + " disagree (run "
+              + stored.disagreeing().runId
+              + " at "
+              + stored.disagreeing().commitSha
+              + " recorded "
+              + stored.disagreeing().contentSha256
+              + ")");
+    }
+    return stored.stored();
   }
 
   @GET
@@ -136,32 +143,31 @@ public class CiScreenshotRecordController {
       summary =
           "The recorded outputs of a screenshot render for the run's repository, a sources key and"
               + " the run's renderer image (a run's own ci-run token only)")
-  @APIResponse(responseCode = "200", description = "The record, with every run that wrote it")
+  @APIResponse(
+      responseCode = "200",
+      description = "The record, with every run that wrote it at a commit with these sources")
   @APIResponse(responseCode = "400", description = "A bad key")
   @APIResponse(responseCode = "403", description = "The token is not this run's")
   @APIResponse(
       responseCode = "404",
       description =
-          "No such run, no record, no release request or renderer digest on the run, or records"
-              + " are switched off")
+          "No such run, no record of these sources, no renderer digest on the run, or records are"
+              + " switched off")
   @APIResponse(
       responseCode = "409",
-      description = "The run is not RUNNING, or the records for the key disagree")
+      description = "The run is not RUNNING, or the records of these sources disagree")
   public CiScreenshotRecordDto get(@PathParam("runId") String runId, @PathParam("key") String key) {
     CiRun run = boundRunningRun(runId, key);
     if (!records.enabled()) {
       throw new NotFoundException(CiScreenshotRecords.switchedOff());
-    }
-    String releaseBranch = records.releaseBranchOf(run);
-    if (releaseBranch == null) {
-      throw new NotFoundException(NO_RELEASE_REQUEST);
     }
     requireRepository(run, false);
     String renderer = records.rendererImageOf(run);
     if (renderer == null) {
       throw new NotFoundException(NO_DIGEST);
     }
-    return records.find(run.projectId, run.repoName, key, renderer, releaseBranch);
+    return records.find(
+        run.projectId, run.repoName, run.repoId, key, renderer, commitOf(run));
   }
 
   /** The key, the run, its token binding and its status, in {@code submit}'s order. */

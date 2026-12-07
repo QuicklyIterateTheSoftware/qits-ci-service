@@ -532,7 +532,7 @@
           "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordStoredDto",
           "kind" : "assembler",
           "via" : null,
-          "site" : "CiScreenshotRecords.put(Binding, String, CiScreenshotRecordSubmission)"
+          "site" : "CiScreenshotRecordController.put(String, String, InputStream)"
         },
         {
           "type" : "eu.wohlben.qits.ci.dto.CiScreenshotRecordSubmission$File",

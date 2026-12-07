@@ -238,7 +238,8 @@ public class ProviderStates {
   /**
    * A release request's QA run, RUNNING, holding a ci-run token (the {@code authorization} param)
    * and a pinned ci-slot digest, whose repository has a screenshot record for {@code key} written
-   * by an earlier QA run ({@code writerRunId}): 2 references and 1 file (qits-3449).
+   * by an earlier QA run ({@code writerRunId}) at the same commit, so the read needs no git host: 2
+   * references and 1 file (qits-3449).
    */
   public static final String A_RUNNING_QA_RUN_WITH_A_SCREENSHOT_RECORD =
       "a running release request QA run with a screenshot record";
@@ -1357,6 +1358,8 @@ public class ProviderStates {
     qa(writer, "contract-rr");
     writer.stepImages = StepImages.encode(Map.of(CiSlot.IMAGE_TAG, SCREENSHOT_RENDERER));
     CiRun running = runningQaRun(params);
+    // At the reader's commit, so the read needs no git host.
+    writer.commitSha = running.commitSha;
     persist(List.of(writer, running), List.of());
     QuarkusTransaction.requiringNew()
         .run(
@@ -1364,7 +1367,7 @@ public class ProviderStates {
                 screenshotRecords.put(
                     new CiScreenshotRecords.Binding(
                         writer.id, writer.projectId, writer.repoName, writer.commitSha,
-                        SCREENSHOT_RENDERER, writer.branch),
+                        SCREENSHOT_RENDERER),
                     SCREENSHOT_KEY,
                     SCREENSHOT_RECORD));
     bindRunToken(running);
