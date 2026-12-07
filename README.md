@@ -1354,7 +1354,14 @@ its steps run as written, so nothing would act on them.
   `qits-ci: stale outputs: <kinds> — regenerate with: qits release-request regenerate --project <p>
   --repository <r> --kind <kind>`. A generator that fails (a failing spec) fails the step with its
   own code and is not called stale. Nothing is regenerated or committed, and the report hook still
-  runs. A kind that needs the CLI gets it with the key. The packaged recipes set it where the kind
+  runs. A kind that needs the CLI gets it with the key: a kind file declaring `qits-cli: true`
+  (`entity-diagram`, and `screenshot-baselines` since qits-3013) puts the pinned CLI on the step's
+  `PATH` with the hard fetch, as if the step had declared it. So the `app` QA step's screenshot check
+  runs the baselines pull and push for a repository with `.baselines/` (qits-3013): it downloads the
+  referenced files, uploads what QA rendered — harmless, the store is content-addressed — and the
+  `git status` compares the rewritten `.baselines/**/*.ref` references, which still sit under the
+  kind's pathspecs, while the gitignored files never show. A failed pull or push is a failed
+  generator, never a stale output. The packaged recipes set it where the kind
   applies (qits-1178): `java-service` checks `entity-diagram`, `app` checks `screenshot-baselines`,
   and `cli` checks `cli-tapes` in a second `build: true` step of its own (epic qits-881; a
   repository declaring its own `release-request:` adds that step to keep the check).
@@ -1698,7 +1705,18 @@ the step exports `$QITS_AUTOMATION_MESSAGE`, the script writes the description o
 and an optional body after it, and the postlude commits `<word>(<item>): <description>` with that
 body — the type stays the kind file's and the scope the prelude's; a changed tree with no
 description fails the step. No `checkout:`: the run is recorded at the target's `main` head, so its
-verdict is never the fold's. The kinds today: `screenshot-baselines` (`node-browser-base`, 1800 s)
+verdict is never the fold's. The kinds today: `screenshot-baselines` (`node-browser-base`, 1800 s,
+`qits-cli: true` since qits-3013: a repository with a `.baselines/` directory at its root keeps its
+screenshot references and freezes in qits-artifacts' blob store, gitignored, and commits one
+`.baselines/<path>.ref` per file instead; for such a repository the script runs `qits artifacts
+baselines pull` after `npm ci` and before the render, so the tree holds every referenced file as a
+checkout of committed files did — a reference the run does not re-render (a test that skipped
+itself, qits-2107) therefore stays, and only `screenshots:prune` decides what is deleted — and ends
+with `qits artifacts baselines push --include '**/__screenshots__/**' --include
+'**/testing/browser/freezes/**'`, which uploads what was rendered, rewrites the references and
+deletes those whose file is gone, before the postlude commits; the references still match the
+kind's commit paths, the gitignored files are never staged, and a failed pull or push fails the
+run; a repository without `.baselines/` never calls the CLI and commits its files as before)
 and `entity-diagram` (`maven-base`, 1800 s, `qits-cli: true`), which runs `test-compile` on the fold
 (`-Dmaven.test.skip=true`, so a sibling module's test-jar resolves in the reactor and no test is
 compiled or run), lists its runtime classpath (`dependency:build-classpath -DincludeScope=runtime`)

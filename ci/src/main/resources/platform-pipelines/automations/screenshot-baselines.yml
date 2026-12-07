@@ -7,7 +7,11 @@
 #
 #   prelude   validates the payload, fetches the fold (`baseRef`) and refuses with
 #             "superseded before start" unless it is still `foldSha`; checks it out, gives the
-#             step a writable HOME and works out the commit subject's work item
+#             step a writable HOME and works out the commit subject's work item. Because this
+#             file says `qits-cli: true`, it then fetches the qits CLI at the version qits-ci
+#             pins and puts it on PATH - HARD, like every kind that asks for it: a failed fetch
+#             ends the step with "the qits CLI could not be fetched", in every repository, opted
+#             in or not (see BASELINES IN THE BLOB STORE below)
 #   script    this file's, run as data in a child shell
 #   postlude  stages only the payload's `commitPaths`, commits `chore(<item>): update
 #             screenshot baselines` (or prints `unchanged` and exits 0), and makes a plain push
@@ -17,6 +21,28 @@
 # payload's - qits-maintenance sends `__screenshots__/`, `testing/browser/renderer.txt`,
 # `testing/browser/routes.json` and `testing/browser/freezes/` for this kind - and anything else
 # the run touches stays out.
+#
+# BASELINES IN THE BLOB STORE, FOR A REPOSITORY THAT OPTED IN (qits-3013). A repository with a
+# `.baselines/` directory at its root keeps its screenshot references and freezes out of git: the
+# real files are gitignored, and git holds one small reference per file instead,
+# `.baselines/<path of the file>.ref` (its SHA-256 and size), while the bytes live in qits-artifacts'
+# content-addressed blob store. For such a repository the script brackets the render with the CLI.
+# Before it, `qits artifacts baselines pull` downloads every referenced file, so the working tree
+# holds exactly what a checkout held when the files themselves were committed. After the render and
+# the prune, `qits artifacts baselines push` uploads every file under `__screenshots__/` and
+# `testing/browser/freezes/` the store lacks, writes or rewrites its reference, and deletes the
+# reference of a file that is gone. The pull is what keeps today's semantics: a reference the run
+# does not re-render (a test that skipped itself, qits-2107) STAYS, because its pulled file is still
+# there, and only `screenshots:prune` decides what is deleted. Without the pull, the push would
+# delete the reference of every baseline this run did not render. So what the postlude commits is
+# the REFERENCES, never the files: they sit under `.baselines/src/.../__screenshots__/...` and
+# `.baselines/src/testing/browser/freezes/...`, which still match the payload's commit paths, and
+# the gitignored files themselves are never staged (the postlude stages only what git does not
+# ignore). The upload is part of the script, so it happens BEFORE the postlude commits and pushes: a
+# reference is never pushed for a blob the store does not hold, and a failed pull or upload fails
+# the run with nothing committed. A repository without `.baselines/` never calls the CLI here and
+# commits its files exactly as before.
+# `renderer.txt` and `routes.json` stay committed files in either case: the push is not given them.
 #
 # It runs on node-browser-base, the image the `app` QA step compares in, so the references are
 # rendered exactly as the gate renders them. Missing references are written like changed ones,
@@ -29,11 +55,19 @@
 # `check-outputs: [screenshot-baselines]` runs this script, verbatim, after its own script, and then
 # `git status` on the `__screenshots__/`, `testing/browser/renderer.txt`,
 # `testing/browser/routes.json` and `testing/browser/freezes/` paths: a change there fails QA as
-# stale, naming this kind. A failing spec fails the check like it fails this run.
+# stale, naming this kind. A failing spec fails the check like it fails this run. For an opted-in
+# repository the check therefore runs the pull and the push too: QA downloads the referenced files,
+# uploads what it rendered and rewrites the
+# references, and `git status` compares those references - a rendering that differs changes a
+# tracked `.ref`, the gitignored real files never show. Uploading from QA is harmless: the store is
+# content-addressed, so an unchanged rendering stores nothing new and a changed one is the blob the
+# regeneration would upload anyway. A failed pull or push is a failed generator, and so a failed
+# step, never a stale one.
 #
 # `../screenshot-baselines.yml`, which did the same work for the older `ScreenshotBaselines`
 # event, is retired (qits-1007): this kind file is the only way to render baselines now.
 timeout-seconds: 1800
+qits-cli: true
 script: |
   if ! jq -e '.scripts["test:browser"]' package.json >/dev/null 2>&1; then
     echo "this repository has no test:browser script - there are no screenshot tests to render" >&2
@@ -54,6 +88,16 @@ script: |
       "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
       npm ci --no-audit --no-fund
 
+  # A repository that keeps its baselines in the blob store (qits-3013) - `.baselines/` at its root
+  # says so - has none of the files in its checkout, so every referenced one is downloaded first:
+  # the tree then holds what a checkout of committed files held. That is what keeps a reference the
+  # run does not re-render (a test that skipped itself, qits-2107): without this pull, the push below
+  # would delete the reference of every baseline this run did not render. No --include: everything
+  # referenced. Under `-e`: a missing or mismatched blob fails the run (and QA's check).
+  if [ -d .baselines ]; then
+    qits artifacts baselines pull
+  fi
+
   # Writes every reference that is missing or differs. A spec that fails for any
   # other reason fails the run, and nothing is committed.
   UPDATE_SNAPSHOT=all npm run test:browser
@@ -62,3 +106,14 @@ script: |
   # screenshot). The postlude stages the deletions with the new images. A repository without
   # the script keeps its orphans.
   npm run --if-present screenshots:prune
+
+  # The opted-in repository's other half (qits-3013): upload what the run rendered and refresh the
+  # references under `.baselines/`, which are what the postlude then commits. A reference is deleted
+  # only when its file is gone, and after the pull above that means the prune deleted it - the same
+  # rule as for committed files. Here, before the postlude, so nothing is pushed that names a blob
+  # the store lacks. Without the directory nothing is pulled or uploaded and the files themselves are
+  # committed, as always. Under `-e`: a failed upload fails the run (and QA's check).
+  if [ -d .baselines ]; then
+    qits artifacts baselines push \
+      --include '**/__screenshots__/**' --include '**/testing/browser/freezes/**'
+  fi

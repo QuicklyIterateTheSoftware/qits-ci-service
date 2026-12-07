@@ -91,6 +91,14 @@ import java.util.Set;
  * announcement row cannot express, so the site has no row at all: like the contract docs, it is
  * documentation the release carries, not a deliverable it promises.
  *
+ * <p><b>The directory may hold only references in git (qits-3013).</b> A repository with {@code
+ * .baselines/} at its root keeps its freezes in qits-artifacts' blob store, gitignored, with one
+ * {@code .baselines/<path>.ref} each, so the release checkout has no freeze under {@code from:}.
+ * The postlude therefore pulls {@code <from>/**} back into place (guarded by {@code [ -d
+ * .baselines ]}) immediately before the publish; the references stay under {@code .baselines/} and
+ * never enter the site, and the pulled bytes are the committed ones, so {@code --if-changed}
+ * decides exactly as it did for committed files.
+ *
  * <h2>Pacts are keyed by the provider's repository name, and picked by file name</h2>
  *
  * <p>A consumer keeps every pact flat in {@value #PACTS_DIRECTORY}, one file per provider, named

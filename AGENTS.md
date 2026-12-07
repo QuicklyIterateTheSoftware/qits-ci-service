@@ -2750,6 +2750,15 @@ release version; ABSENT there is followed by `CiArtifactPresence.newest`
 maven|npm` per entry in `link:` order, `contract`, `contract-docs` and `docs submit --openapi`, all
 on the release slot's last step (`CiReleaseComposer.publishStep`). The pinned
 `qits.platform-access-cli-binary.version` must name a CLI that has those commands.
+Since qits-3013 the `contracts.routes` publish (`docs submit --dir <from> --if-changed`) is
+preceded by `if [ -d .baselines ]; then qits artifacts baselines pull --include '<from>/**'; fi`:
+a repository that keeps its freezes in the blob store (gitignored, one `.baselines/<path>.ref` each)
+gets them back as files first, the `.ref` files stay under `.baselines/` and out of the site, and a
+failed pull fails the step under the wrapper's `set -eu`. The screenshot-baselines kind's guarded
+`baselines pull` (before the render, so an unrendered reference survives, qits-2107) and `baselines
+push` (after the prune) ride the same pin, so `QitsCliPinIT` asks the pinned binary for `artifacts
+baselines push|pull --include` too: it is red until the maintenance bump moves the pin to a CLI
+release that carries them, and no repository may create `.baselines/` before that bump is live.
 
 `V31__release_announcement_section.sql` is V10's shape once more (qits-666):
 `ci_release_announcement.section`, nullable, no default, no backfill, no constraint, no index.

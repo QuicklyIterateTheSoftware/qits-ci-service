@@ -127,6 +127,9 @@
 # submit --dir <dir> --if-changed`), after `contract-docs`. It is deliberately no `artifacts:` entry
 # and announces no row: an unchanged tree publishes nothing, decided by the CLI's content hash. It
 # too needs a pinned CLI that knows `docs submit --dir`/`--if-changed` before anyone declares it.
+# A repository with `.baselines/` at its root keeps the freezes in the blob store and only their
+# references in git (qits-3013), so the publish is preceded by `qits artifacts baselines pull
+# --include '<dir>/**'`, which needs a pinned CLI that knows `artifacts baselines pull`.
 #
 # ---------------------------------------------------------------------------------------------
 # WHAT THIS RECIPE READS OUT OF A REPOSITORY, AND WHY IT IS THE DECLARATION

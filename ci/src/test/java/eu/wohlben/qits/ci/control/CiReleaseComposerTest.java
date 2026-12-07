@@ -2260,12 +2260,145 @@ public class CiReleaseComposerTest {
     int changelog = document.indexOf("qits artifacts publish changelog");
     assertTrue(contractDocs >= 0 && contractDocs < at, "after contract-docs");
     assertTrue(changelog > at, "before the changelog");
+    // qits-3013: immediately before the publish, a repository keeping its freezes in the blob store
+    // (`.baselines/` at its root) pulls exactly routes.from back into files; without the directory
+    // the guard is false and the publish is what it always was.
+    String pull =
+        "      if [ -d .baselines ]; then\n"
+            + "        qits artifacts baselines pull --include 'src/testing/browser/freezes/**'\n"
+            + "      fi\n"
+            + "      ";
+    assertTrue(document.contains(pull + routes), document);
+    assertEquals(
+        document.indexOf("qits artifacts baselines"),
+        document.lastIndexOf("qits artifacts baselines"),
+        "pulled once, and nothing is pushed from a release");
     assertFalse(
         document.contains("name: \"@routes/") || document.contains("name: '@routes/"),
         "no artifacts: row for the routes site");
     assertNotNull(composed.releaseRequestDocument());
     assertFalse(composed.releaseRequestDocument().contains("@routes/"), "never in the QA slot");
     assertFalse(composed.releaseRequestDocument().contains("docs submit"), "never in the QA slot");
+  }
+
+  /** The landing app's release half, with or without a {@code contracts.routes:} declaration. */
+  private CiReleaseComposer.Composed landingRelease(boolean routes) {
+    return CiReleaseComposer.compose(
+        CiRepoRef.of("66666666-7777-8888-9999-000000000000", "qits", "qits-landing-app"),
+        slots(
+            "archetype: app\n"
+                + "artifacts:\n"
+                + "  - { type: docker, name: qits/qits-landing, sbom: .sbom/sbom.json }\n"
+                + "contracts:\n"
+                + "  application: qits-landing\n"
+                + "  golden-masters: { from: golden-masters/, packages: [npm] }\n"
+                + (routes ? "  routes: { from: src/testing/browser/freezes }\n" : "")
+                + "  pacts:\n"
+                + "    qits-projects-service: { packages: [maven] }\n"),
+        archetype(
+            "app",
+            """
+            release:
+              - image: qits/build-images/ci-base:latest
+                build: true
+                script: npm ci && npm run test:pacts
+            """));
+  }
+
+  /**
+   * qits-3013: the baselines pull belongs to the routes publish and to nothing else. A release that
+   * declares no {@code routes:} has no line naming the CLI's baselines verbs at all, so its
+   * composition is exactly what it was (the app goldens without routes hold that byte for byte).
+   */
+  @Test
+  public void aReleaseWithoutRoutesPullsNoBaselines() {
+    String document = landingRelease(false).releaseDocument();
+    assertFalse(document.contains("baselines"), document);
+    assertFalse(document.contains("@routes/"), document);
+    assertTrue(landingRelease(true).releaseDocument().contains("baselines pull"));
+  }
+
+  /**
+   * qits-3013: the composed guard, EXECUTED under the wrapper's own {@code set -eu} with a stand-in
+   * {@code qits}: no {@code .baselines/} directory calls nothing and carries on; with it, the pull is
+   * called with the routes glob, and a failed pull ends the step with the CLI's code before the line
+   * after it — the routes publish — can run.
+   */
+  @Test
+  public void theGuardedPullFailsTheReleaseStepAndIsSilentWithoutBaselines(@TempDir Path dir)
+      throws Exception {
+    String script =
+        new CiEventTriggerParser()
+            .parse(CiReleaseSlotParser.CONFIG_PATH, landingRelease(true).releaseDocument())
+            .pipeline()
+            .steps()
+            .get(0)
+            .script();
+    int from = script.indexOf("if [ -d .baselines ]; then\n");
+    assertTrue(from > 0, script);
+    String guard = script.substring(from, script.indexOf("fi\n", from) + "fi\n".length());
+    assertTrue(script.startsWith("set -eu\n"), "the wrapper the guard runs under");
+    Path bin = Files.createDirectories(dir.resolve("bin"));
+    Path log = dir.resolve("qits.log");
+    Path qits = bin.resolve("qits");
+    Files.writeString(
+        qits,
+        "#!/bin/sh\necho \"$*\" >> '" + log + "'\n[ -z \"${QITS_FAIL:-}\" ] || exit 5\n");
+    assertTrue(qits.toFile().setExecutable(true));
+    Path step = dir.resolve("step.sh");
+    Files.writeString(step, "set -eu\n" + guard + "echo publish-reached\n");
+    Path checkout = Files.createDirectories(dir.resolve("checkout"));
+
+    HookRun plain = runGuard(step, checkout, bin, false);
+    assertEquals(0, plain.exit(), plain.output());
+    assertTrue(plain.output().contains("publish-reached"), plain.output());
+    assertFalse(Files.exists(log), "no .baselines/, no CLI call");
+
+    Files.createDirectories(checkout.resolve(".baselines"));
+    HookRun opted = runGuard(step, checkout, bin, false);
+    assertEquals(0, opted.exit(), opted.output());
+    assertTrue(opted.output().contains("publish-reached"), opted.output());
+    assertEquals(
+        List.of("artifacts baselines pull --include src/testing/browser/freezes/**"),
+        Files.readAllLines(log));
+
+    HookRun failed = runGuard(step, checkout, bin, true);
+    assertEquals(5, failed.exit(), failed.output());
+    assertFalse(failed.output().contains("publish-reached"), "the publish never runs");
+  }
+
+  private static HookRun runGuard(Path step, Path checkout, Path bin, boolean fail)
+      throws Exception {
+    ProcessBuilder builder =
+        new ProcessBuilder("sh", step.toString()).directory(checkout.toFile()).redirectErrorStream(true);
+    Map<String, String> env = builder.environment();
+    env.put("PATH", bin + ":" + env.getOrDefault("PATH", "/usr/bin:/bin"));
+    env.remove("QITS_FAIL");
+    if (fail) {
+      env.put("QITS_FAIL", "1");
+    }
+    Process process = builder.start();
+    String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertTrue(process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS), "the guard did not return");
+    return new HookRun(process.exitValue(), output);
+  }
+
+  /**
+   * qits-3013: the pull's include is a glob over normalised root-relative paths, so the spellings a
+   * downward {@code routes.from} may still carry are normalised away, and the root itself is
+   * everything.
+   */
+  @Test
+  public void theBaselinesIncludeIsTheRoutesDirectoryNormalised() {
+    assertEquals(
+        "src/testing/browser/freezes/**",
+        CiReleaseComposer.baselinesInclude("src/testing/browser/freezes"));
+    assertEquals(
+        "src/testing/browser/freezes/**",
+        CiReleaseComposer.baselinesInclude("./src/testing/browser/freezes/"));
+    assertEquals("freezes/**", CiReleaseComposer.baselinesInclude("freezes//"));
+    assertEquals("**", CiReleaseComposer.baselinesInclude("."));
+    assertEquals("**", CiReleaseComposer.baselinesInclude("./"));
   }
 
   /**
@@ -2937,6 +3070,48 @@ public class CiReleaseComposerTest {
                 + " ':(glob)**/testing/browser/routes.json'"
                 + " ':(glob)**/testing/browser/freezes/**'"),
         qa);
+  }
+
+  /**
+   * qits-3013: the screenshot generator calls {@code qits artifacts baselines push} for an opted-in
+   * repository, so its kind file declares {@code qits-cli: true}, and a QA step that checks it gets
+   * the pinned CLI on PATH — the automation's hard fetch — WITHOUT declaring the key itself, as the
+   * packaged {@code app} recipe's step does not. The fetch precedes the declared script and so the
+   * generator; inside the generator the pull precedes the render and the push follows the prune,
+   * both guarded, and all of it precedes the {@code git status} that compares the references the
+   * push wrote.
+   */
+  @Test
+  public void aQaStepCheckingScreenshotsGetsTheCliForTheBaselinesPush() {
+    assertTrue(CiReleaseComposer.packagedOutputChecks().get("screenshot-baselines").qitsCli());
+    String qa =
+        CiReleaseComposer.compose(
+                REPO,
+                slots(
+                    """
+                    release-request:
+                      - image: qits/build-images/node-browser-base:latest
+                        check-outputs: [screenshot-baselines]
+                        script: |
+                          npm run build
+                    """),
+                null)
+            .releaseRequestDocument();
+    int fetch = qa.indexOf("# --- the qits CLI, pinned, on PATH: this step's output check needs it ---");
+    int path = qa.indexOf("PATH=\"" + CiReleaseComposer.CLI_DIR + ":$PATH\"");
+    int declared = qa.indexOf("npm run build");
+    int guard = qa.indexOf("if [ -d .baselines ]; then");
+    int pull = qa.indexOf("qits artifacts baselines pull\n");
+    int render = qa.indexOf("UPDATE_SNAPSHOT=all npm run test:browser");
+    int prune = qa.indexOf("npm run --if-present screenshots:prune");
+    int push = qa.indexOf("qits artifacts baselines push");
+    int status = qa.indexOf("git status --porcelain --untracked-files=all -- ':(glob)**/__screenshots__/**'");
+    assertTrue(fetch > 0, qa);
+    assertTrue(fetch < path && path < declared, "the CLI is on PATH before the declared script");
+    // fetch CLI → declared script → (generator) npm ci → pull → render → prune → push → git status
+    assertTrue(declared < guard && guard < pull && pull < render, qa);
+    assertTrue(render < prune && prune < push && push < status, qa);
+    assertFalse(qa.contains("this step declares qits-cli: true"), qa);
   }
 
   @Test

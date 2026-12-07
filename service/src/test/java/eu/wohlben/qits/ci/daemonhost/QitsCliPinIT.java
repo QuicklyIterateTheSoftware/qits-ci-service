@@ -415,6 +415,23 @@ public class QitsCliPinIT {
               + docs);
     }
 
+    // The baselines a repository keeps in the blob store (qits-3013): the routes publish is preceded
+    // by `baselines pull --include <routes.from>/**` for a repository with `.baselines/`, and the
+    // screenshot-baselines kind — the automation and QA's output check, on this same pin — runs a
+    // bare `baselines pull` before its render and ends with `baselines push --include … --include …`. Both are guarded by the directory, so nothing
+    // calls them until a repository opts in; this is what keeps a pin without them from reaching
+    // the release that would.
+    for (String verb : List.of("push", "pull")) {
+      String baselines = usage(cli, dir, "artifacts", "baselines", verb, "--help");
+      assertTrue(
+          baselines.startsWith("Usage: qits artifacts baselines " + verb),
+          "the pinned CLI carries `artifacts baselines " + verb + "`:\n" + baselines);
+      assertTrue(
+          baselines.contains("--include="),
+          "the pinned CLI's `baselines " + verb + "` takes --include, which the composed text"
+              + " passes:\n" + baselines);
+    }
+
     String exists = usage(cli, dir, "artifacts", "publish", "exists", "--help");
     assertTrue(
         exists.startsWith("Usage: qits artifacts publish exists"),

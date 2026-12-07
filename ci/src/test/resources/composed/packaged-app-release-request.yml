@@ -392,6 +392,90 @@ steps:
       echo "qits-ci: Go module origins checked ($modules files)" >&2
       QITS_GO_ORIGINS_EOF
       sh /tmp/qits-go-origins.sh
+      # --- the qits CLI, pinned, on PATH: this step's output check needs it ---
+      if [ -z "${QITS_ARTIFACTS_CLI_PACKAGE:-}" ]; then
+        echo "qits-ci: the qits CLI could not be fetched: no qits CLI package is configured for this deployment" >&2
+        exit 1
+      fi
+      if [ -z "${QITS_ARTIFACTS_CLI_VERSION:-}" ]; then
+        echo "qits-ci: the qits CLI could not be fetched: the qits CLI package is configured but no version was injected; the qits-ci that launched this step predates the CLI pin" >&2
+        exit 1
+      fi
+      mkdir -p /tmp/qits-bin || { echo "qits-ci: the qits CLI could not be fetched: could not create /tmp/qits-bin" >&2; exit 1; }
+      qits_cli_bearer=
+      if [ -n "${QITS_TOKEN:-}" ]; then
+        qits_cli_bearer="Authorization: Bearer $QITS_TOKEN"
+      fi
+      qits_cli_cache=
+      qits_cli_part=
+      qits_cli_out=/tmp/qits-bin/qits
+      if [ -d /caches/ci-daemon ] && [ -w /caches/ci-daemon ]; then
+        case "$QITS_ARTIFACTS_CLI_VERSION" in
+          .*|*[!A-Za-z0-9._-]*) ;;
+          *) qits_cli_cache="/caches/ci-daemon/qits-cli-$QITS_ARTIFACTS_CLI_VERSION" ;;
+        esac
+        find /caches/ci-daemon -maxdepth 1 -name 'qits-cli-*' -mtime +14 -delete 2>/dev/null || true
+      fi
+      if [ -n "$qits_cli_cache" ] && [ -s "$qits_cli_cache" ]; then
+        touch "$qits_cli_cache" 2>/dev/null || true
+        if cp "$qits_cli_cache" /tmp/qits-bin/qits 2>/dev/null; then
+          echo "qits-ci: using cached qits CLI $QITS_ARTIFACTS_CLI_PACKAGE $QITS_ARTIFACTS_CLI_VERSION" >&2
+          qits_cli_out=
+        fi
+      fi
+      if [ -n "$qits_cli_out" ] && [ -n "$qits_cli_cache" ]; then
+        qits_cli_part=$(mktemp "$qits_cli_cache.part.XXXXXX" 2>/dev/null) || qits_cli_part=
+        if [ -n "$qits_cli_part" ]; then
+          qits_cli_out=$qits_cli_part
+        fi
+      fi
+      qits_cli_attempt=1
+      while [ -n "$qits_cli_out" ]; do
+        if command -v curl > /dev/null 2>&1; then
+          if curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 ${qits_cli_bearer:+--header} ${qits_cli_bearer:+"$qits_cli_bearer"} -o "$qits_cli_out" "https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$QITS_ARTIFACTS_CLI_PACKAGE/$QITS_ARTIFACTS_CLI_VERSION"; then
+            break
+          fi
+        elif command -v wget > /dev/null 2>&1; then
+          if wget -q -T 20 ${qits_cli_bearer:+--header} ${qits_cli_bearer:+"$qits_cli_bearer"} -O "$qits_cli_out" "https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$QITS_ARTIFACTS_CLI_PACKAGE/$QITS_ARTIFACTS_CLI_VERSION"; then
+            break
+          fi
+        else
+          echo 'qits-ci: the qits CLI could not be fetched: the image for this step (qits/build-images/ci-slot) has neither curl nor wget — add one to the image' >&2
+          exit 1
+        fi
+        if [ -n "$qits_cli_part" ]; then
+          rm -f "$qits_cli_part" 2>/dev/null || true
+          qits_cli_part=
+          qits_cli_out=/tmp/qits-bin/qits
+        fi
+        if [ "$qits_cli_attempt" -ge 5 ]; then
+          echo "qits-ci: the qits CLI could not be fetched: the download of $QITS_ARTIFACTS_CLI_PACKAGE $QITS_ARTIFACTS_CLI_VERSION failed" >&2
+          exit 1
+        fi
+        echo "qits-ci: could not fetch the qits CLI (attempt $qits_cli_attempt), retrying" >&2
+        qits_cli_attempt=$((qits_cli_attempt + 1))
+        sleep 3
+      done
+      if [ -n "$qits_cli_part" ]; then
+        if mv -f "$qits_cli_part" "$qits_cli_cache" 2>/dev/null; then
+          qits_cli_part=$qits_cli_cache
+        fi
+        qits_cli_copied=
+        if cp "$qits_cli_part" /tmp/qits-bin/qits 2>/dev/null; then
+          qits_cli_copied=1
+        fi
+        if [ "$qits_cli_part" != "$qits_cli_cache" ]; then
+          rm -f "$qits_cli_part" 2>/dev/null || true
+        fi
+        if [ -z "$qits_cli_copied" ]; then
+          echo "qits-ci: the qits CLI could not be fetched: the download of $QITS_ARTIFACTS_CLI_PACKAGE $QITS_ARTIFACTS_CLI_VERSION failed" >&2
+          exit 1
+        fi
+      fi
+      chmod +x /tmp/qits-bin/qits || { echo "qits-ci: the qits CLI could not be fetched: could not make /tmp/qits-bin/qits executable" >&2; exit 1; }
+      echo "qits-ci: fetched $QITS_ARTIFACTS_CLI_PACKAGE $QITS_ARTIFACTS_CLI_VERSION" >&2
+      PATH="/tmp/qits-bin:$PATH"
+      export PATH
       # --- the declared step, run as data -------------------------------------------
       cat > /tmp/qits-slot.sh <<'QITS_SLOT_EOF'
       # THE LOCKFILE IS INSTALLED AS COMMITTED (qits-731). npm fetches every tarball by the full
@@ -547,6 +631,16 @@ steps:
           "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
           npm ci --no-audit --no-fund
 
+      # A repository that keeps its baselines in the blob store (qits-3013) - `.baselines/` at its root
+      # says so - has none of the files in its checkout, so every referenced one is downloaded first:
+      # the tree then holds what a checkout of committed files held. That is what keeps a reference the
+      # run does not re-render (a test that skipped itself, qits-2107): without this pull, the push below
+      # would delete the reference of every baseline this run did not render. No --include: everything
+      # referenced. Under `-e`: a missing or mismatched blob fails the run (and QA's check).
+      if [ -d .baselines ]; then
+        qits artifacts baselines pull
+      fi
+
       # Writes every reference that is missing or differs. A spec that fails for any
       # other reason fails the run, and nothing is committed.
       UPDATE_SNAPSHOT=all npm run test:browser
@@ -555,6 +649,17 @@ steps:
       # screenshot). The postlude stages the deletions with the new images. A repository without
       # the script keeps its orphans.
       npm run --if-present screenshots:prune
+
+      # The opted-in repository's other half (qits-3013): upload what the run rendered and refresh the
+      # references under `.baselines/`, which are what the postlude then commits. A reference is deleted
+      # only when its file is gone, and after the pull above that means the prune deleted it - the same
+      # rule as for committed files. Here, before the postlude, so nothing is pushed that names a blob
+      # the store lacks. Without the directory nothing is pulled or uploaded and the files themselves are
+      # committed, as always. Under `-e`: a failed upload fails the run (and QA's check).
+      if [ -d .baselines ]; then
+        qits artifacts baselines push \
+          --include '**/__screenshots__/**' --include '**/testing/browser/freezes/**'
+      fi
       QITS_CHECK_EOF
       if [ "$qits_step_exit" -eq 0 ]; then
         echo "qits-ci: checking screenshot-baselines" >&2

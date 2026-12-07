@@ -161,7 +161,10 @@ import java.util.Set;
  * {@code --dry-run} first, so it publishes together or not at all), then one {@code contract} per contract
  * package, then {@code contract-docs} when golden masters are declared, then one {@code docs submit
  * --dir --if-changed} for the {@code @routes/<application>} site when {@code contracts.routes:} is
- * declared (qits-1948; no announcement row, see {@link CiContracts}), then one {@code docs submit
+ * declared (qits-1948; no announcement row, see {@link CiContracts}) — preceded, in a repository
+ * whose root holds {@code .baselines/}, by {@code qits artifacts baselines pull --include
+ * '<from>/**'}, which turns the freezes that repository keeps in the blob store back into files
+ * (qits-3013) — then one {@code docs submit
  * --dir .qits-sourcemaps} for a {@code @sourcemaps/<application>} entry (qits-2765, every version,
  * never {@code --if-changed}), then one {@code docs submit --openapi} per {@code @apidocs} entry
  * naming its file. Each call fails the step on a non-zero
@@ -2175,6 +2178,23 @@ public final class CiReleaseComposer {
       // announcement row, like @contracts — an unchanged tree publishes nothing, which the CLI's
       // --if-changed decides from its content hash, and a row cannot say "nothing this time".
       if (contracts.routesFrom() != null) {
+        // THE FREEZES ARE FILES AGAIN FIRST (qits-3013). A repository with `.baselines/` at its root
+        // keeps its freezes out of git — gitignored, one `.baselines/<path>.ref` reference each, the
+        // bytes in qits-artifacts' blob store (the screenshot-baselines kind file pushes them) — so
+        // the release checkout holds no freeze at all, and the site would be published empty. The
+        // pull downloads exactly the references under routes.from, verified against their hashes,
+        // and a missing or mismatched blob fails the step under the wrapper's `set -e` like every
+        // other line here (inside `then`, never the condition, so `-e` still applies). The `.ref`
+        // files never enter the site: they live under `.baselines/`, never under routes.from, and
+        // `--dir` packs only routes.from. The pulled bytes are the ones the references name, so the
+        // tree hashes exactly as the committed files did and `--if-changed` answers as before.
+        // Without `.baselines/` the guard is false and nothing else changes; a repository that does
+        // not declare routes gets no line at all.
+        out.append("if [ -d .baselines ]; then\n");
+        out.append("  qits artifacts baselines pull --include ")
+            .append(quote(baselinesInclude(contracts.routesFrom())))
+            .append('\n');
+        out.append("fi\n");
         out.append("qits artifacts publish docs submit --site ")
             .append(quote("@routes/" + contracts.application()))
             .append(" --dir ")
@@ -2229,6 +2249,25 @@ public final class CiReleaseComposer {
     out.append("qits artifacts publish changelog --version \"$QITS_VERSION\"")
         .append(META)
         .append('\n');
+  }
+
+  /**
+   * The {@code qits artifacts baselines pull --include} glob for everything under a {@code
+   * routes.from} directory (qits-3013). The CLI matches a java {@code PathMatcher} glob against
+   * normalised root-relative paths, so the spellings {@link CiReleaseSlotParser#requireDownward}
+   * lets through that no such path carries — a leading {@code ./}, a trailing {@code /} — are
+   * dropped first, and a directory that is the root itself pulls everything. The result is still
+   * {@link CiReleaseSlotParser#INCLUDE_SAFE}, so it is single-quoted like every declared value.
+   */
+  static String baselinesInclude(String routesFrom) {
+    String dir = routesFrom;
+    while (dir.startsWith("./")) {
+      dir = dir.substring(2);
+    }
+    while (dir.endsWith("/")) {
+      dir = dir.substring(0, dir.length() - 1);
+    }
+    return dir.isEmpty() || dir.equals(".") ? "**" : dir + "/**";
   }
 
   /**

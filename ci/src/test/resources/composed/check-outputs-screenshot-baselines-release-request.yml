@@ -513,6 +513,16 @@ steps:
           "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
           npm ci --no-audit --no-fund
 
+      # A repository that keeps its baselines in the blob store (qits-3013) - `.baselines/` at its root
+      # says so - has none of the files in its checkout, so every referenced one is downloaded first:
+      # the tree then holds what a checkout of committed files held. That is what keeps a reference the
+      # run does not re-render (a test that skipped itself, qits-2107): without this pull, the push below
+      # would delete the reference of every baseline this run did not render. No --include: everything
+      # referenced. Under `-e`: a missing or mismatched blob fails the run (and QA's check).
+      if [ -d .baselines ]; then
+        qits artifacts baselines pull
+      fi
+
       # Writes every reference that is missing or differs. A spec that fails for any
       # other reason fails the run, and nothing is committed.
       UPDATE_SNAPSHOT=all npm run test:browser
@@ -521,6 +531,17 @@ steps:
       # screenshot). The postlude stages the deletions with the new images. A repository without
       # the script keeps its orphans.
       npm run --if-present screenshots:prune
+
+      # The opted-in repository's other half (qits-3013): upload what the run rendered and refresh the
+      # references under `.baselines/`, which are what the postlude then commits. A reference is deleted
+      # only when its file is gone, and after the pull above that means the prune deleted it - the same
+      # rule as for committed files. Here, before the postlude, so nothing is pushed that names a blob
+      # the store lacks. Without the directory nothing is pulled or uploaded and the files themselves are
+      # committed, as always. Under `-e`: a failed upload fails the run (and QA's check).
+      if [ -d .baselines ]; then
+        qits artifacts baselines push \
+          --include '**/__screenshots__/**' --include '**/testing/browser/freezes/**'
+      fi
       QITS_CHECK_EOF
       if [ "$qits_step_exit" -eq 0 ]; then
         echo "qits-ci: checking screenshot-baselines" >&2
