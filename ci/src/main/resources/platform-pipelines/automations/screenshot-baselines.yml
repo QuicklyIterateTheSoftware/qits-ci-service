@@ -66,7 +66,11 @@
 #
 # `../screenshot-baselines.yml`, which did the same work for the older `ScreenshotBaselines`
 # event, is retired (qits-1007): this kind file is the only way to render baselines now.
-timeout-seconds: 1800
+#
+# An hour, not half (qits-3013): the rendering alone took 22 to 29 minutes on qits-landing-app by
+# 2026-12-07, and a repository with `.baselines/` downloads every baseline before it and uploads
+# every changed one after it. Two runs at the half-hour cap timed out, one of them mid-upload.
+timeout-seconds: 3600
 qits-cli: true
 script: |
   if ! jq -e '.scripts["test:browser"]' package.json >/dev/null 2>&1; then

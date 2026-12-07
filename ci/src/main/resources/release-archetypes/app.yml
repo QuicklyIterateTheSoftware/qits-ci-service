@@ -179,9 +179,12 @@ release-request:
   # `image:` BELOW IS KEPT, NOT RESTORED. It is read only by the qits-ci version that still judges
   # this fold against the old parser; the ci-slot runner that will actually execute it ignores the
   # key entirely (qits-1544).
+  # AN HOUR, NOT HALF (qits-3013): the step runs the screenshot check below, which renders every
+  # baseline. That alone took 22 to 29 minutes on qits-landing-app by 2026-12-07, and a repository
+  # with `.baselines/` pulls its baselines before the rendering and pushes them after it.
   - name: build and test
     image: qits/build-images/node-browser-base:latest
-    timeout-seconds: 1800
+    timeout-seconds: 3600
     check-outputs: [screenshot-baselines]
     script: |
       # THE LOCKFILE IS INSTALLED AS COMMITTED (qits-731). npm fetches every tarball by the full

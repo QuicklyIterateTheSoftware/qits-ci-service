@@ -210,7 +210,7 @@ public class PackagedPlatformPipelinesTest {
     assertEquals(1, trigger.pipeline().steps().size());
     CiStepDecl step = trigger.pipeline().steps().get(0);
     assertEquals(null, step.image(), "image: is ignored, and no kind file declares one");
-    assertEquals(1800, step.timeoutSeconds());
+    assertEquals(3600, step.timeoutSeconds());
     // The kind's own script, between the prelude and the postlude, and valid shell on its own.
     String script = step.script();
     int body = script.indexOf("cat > " + CiAutomationComposer.KIND_SCRIPT);

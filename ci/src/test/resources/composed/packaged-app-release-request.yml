@@ -11,7 +11,7 @@ checkout:
   sha: mergedSha
 steps:
   - name: 'build and test'
-    timeout-seconds: 1800
+    timeout-seconds: 3600
     script: |
       set -eu
       # --- platform prelude ---------------------------------------------------------
