@@ -100,7 +100,10 @@
 # The environment comes from the lease, in one place (CiSlotSpecs): GONOSUMDB names the platform's
 # own module prefix, `qits.$QITS_DOMAIN`, whose modules are in no public checksum database, and
 # GOPROXY is qits-artifacts' hosted modules, then qits-mirror's cache of proxy.golang.org, then off
-# (qits-3107); GOAUTH gives go the run's bearer for both hosts. The ci-slot image
+# (qits-3107); GOAUTH gives go the run's bearer for both hosts. On a node with the artifacts mirror
+# on, the runner replaces GOPROXY with the node mirror's two Go paths, then off, and sets
+# QITS_NODE_GOPROXY to match (qits-3308); the image build gets that GOPROXY as its build arg, and the
+# netrc names no node host, since go sends credentials over https only. The ci-slot image
 # sets GOTOOLCHAIN=local, so a go.mod asking for a newer Go fails rather than downloading one.
 
 release-request:

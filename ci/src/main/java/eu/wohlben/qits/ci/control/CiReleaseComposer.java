@@ -2470,7 +2470,10 @@ public final class CiReleaseComposer {
    *       rewritten on this platform);
    *   <li>{@code GOINSECURE}, {@code GONOSUMCHECK} or {@code GONOVERIFY} set;
    *   <li>by allowlist: a {@code GOPROXY} entry that is not {@code https://…}, {@code direct} or
-   *       {@code off} (any case); a {@code GOSUMDB} other than empty or {@code sum.golang.org} (by
+   *       {@code off} (any case), unless it is exactly one of the plain {@code http} entries of
+   *       {@code QITS_NODE_GOPROXY} — the node mirror the node's runner routed this lease to
+   *       (qits-3308), each {@code http://<IPv4>:<port>/artifacts/registry|mirror/<path>}; a {@code
+   *       QITS_NODE_GOPROXY} entry of any other shape is refused itself; a {@code GOSUMDB} other than empty or {@code sum.golang.org} (by
    *       name or with its official key), optionally followed by an {@code https} address on a
    *       host under {@code qits.$QITS_DOMAIN} (the mirror's pass-through, qits-3107); a {@code
    *       GOWORK} other than empty, {@code off} or a {@code go.work} in this checkout, which the
@@ -2636,14 +2639,46 @@ public final class CiReleaseComposer {
               "$internal may stand in for it" ;;
           esac
         fi
-        # GOPROXY, an allowlist: every entry https://, direct or off, whatever its case.
+        # GOPROXY, an allowlist: every entry https://, direct or off, whatever its case. One exception
+        # (qits-3308): where the node's runner routes this lease through its node mirror, it also sets
+        # QITS_NODE_GOPROXY, and an entry may then be exactly one of that variable's plain http
+        # entries, each http://<IPv4>:<port>/artifacts/registry|mirror/<path>. Go sends no credential
+        # over http, and go.sum and the checksum database still check every module.
         old_ifs=$IFS
         set -f
         IFS=',|'
+        node_nl=$(printf '\\nx')
+        node_nl=${node_nl%x}
+        node_proxies=
+        case "${QITS_NODE_GOPROXY:-}" in
+          *"$node_nl"*) refuse "QITS_NODE_GOPROXY spans several lines, so it names no node mirror" ;;
+          *)
+            for entry in ${QITS_NODE_GOPROXY:-}; do
+              case "$entry" in
+                '' | off) ;;
+                *)
+                  if printf '%s\\n' "$entry" | grep -Eqx \\
+                    'http://[0-9]{1,3}(\\.[0-9]{1,3}){3}:[0-9]{1,5}/artifacts/(registry|mirror)/[A-Za-z0-9._/-]+'; then
+                    node_proxies="$node_proxies,$entry"
+                  else
+                    refuse "QITS_NODE_GOPROXY names $entry, which is no node mirror address"
+                  fi ;;
+              esac
+            done ;;
+        esac
         for proxy in $(value 6); do
           case "$(lower "$proxy")" in
-            '' | direct | off | https://?*) ;;
-            *) refuse "GOPROXY names $proxy; an entry is an https:// address, direct or off" ;;
+            '' | direct | off | https://?*) continue ;;
+          esac
+          case "$node_proxies," in
+            *",$proxy,"*) ;;
+            *)
+              if [ -n "$node_proxies" ]; then
+                refuse "GOPROXY names $proxy; an entry is an https:// address, direct, off" \\
+                  "or this lease's node mirror"
+              else
+                refuse "GOPROXY names $proxy; an entry is an https:// address, direct or off"
+              fi ;;
           esac
         done
         set +f

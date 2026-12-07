@@ -197,7 +197,10 @@ public class CiDaemonPinIT {
         System.getProperty(
             "qits.maven.repository.url",
             System.getenv().getOrDefault("QITS_MAVEN_REPOSITORY_URL", ""));
-    int marker = maven.indexOf("/artifacts/");
+    // The LAST /artifacts/: on a node with the artifacts mirror on, the runner routes the lease
+    // to http://<gw>:47380/artifacts/registry/artifacts/maven/maven (qits-3004), and the store's
+    // own /artifacts/ is the second one.
+    int marker = maven.lastIndexOf("/artifacts/");
     return marker < 0 ? "" : maven.substring(0, marker) + "/artifacts";
   }
 
