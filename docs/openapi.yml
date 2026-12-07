@@ -324,6 +324,8 @@ components:
           type: string
         rendererImage:
           type: string
+        releaseBranch:
+          type: string
         sourcesTree:
           type: string
         scriptSha256:
@@ -1434,14 +1436,15 @@ paths:
           description: "A bad key or body, a key that is not derived from sourcesTree\
             \ and scriptSha256, or a path outside the allowed outputs"
         "403":
-          description: "The token is not this run's, or the run is neither a release\
-            \ request's QA run nor a screenshot-baselines automation"
+          description: "The token is not this run's, or the run is not a screenshot-baselines\
+            \ automation"
         "404":
           description: No such run
         "409":
-          description: "The run is not RUNNING, names no repository, pinned no renderer\
-            \ digest, or records are switched off; or the record was stored but other\
-            \ outputs are recorded for the key"
+          description: "The run is not RUNNING, names no repository or release request,\
+            \ pinned no renderer digest, or records are switched off; or the record\
+            \ was stored but other outputs are recorded for the key in this release\
+            \ request"
         "413":
           description: The body is larger than 16 MiB
         "401":
@@ -1452,8 +1455,9 @@ paths:
       - SecurityScheme:
         - qits:ci-run
     get:
-      summary: "The recorded outputs of a screenshot render for the run's repository,\
-        \ a sources key and the run's renderer image (a run's own ci-run token only)"
+      summary: "The recorded outputs of a screenshot render for the run's repository\
+        \ and release request, a sources key and the run's renderer image (a run's\
+        \ own ci-run token only)"
       operationId: getRunScreenshotRecord
       parameters:
       - name: key
@@ -1468,8 +1472,8 @@ paths:
           type: string
       responses:
         "200":
-          description: "The record, with every run that wrote it at a commit with\
-            \ these sources"
+          description: "The record, with every run that wrote it; each writer's commit\
+            \ has these sources"
           content:
             application/json:
               schema:
@@ -1479,8 +1483,9 @@ paths:
         "403":
           description: The token is not this run's
         "404":
-          description: "No such run, no record of these sources, no renderer digest\
-            \ on the run, or records are switched off"
+          description: "No such run, no release request or renderer digest on the\
+            \ run, no record of these sources in the request, a record whose sources\
+            \ could not be verified, or records are switched off"
         "409":
           description: "The run is not RUNNING, or the records of these sources disagree"
         "401":

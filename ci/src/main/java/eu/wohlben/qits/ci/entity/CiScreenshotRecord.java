@@ -10,8 +10,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * One run's record of a complete screenshot render (qits-3449): for its repository, a sources key
- * and the renderer image, which content it produced. Unique per (run, key).
+ * One run's record of a complete screenshot render (qits-3449): for its repository, its release
+ * request, a sources key and the renderer image, which content it produced. Unique per (run, key).
  *
  * <p>Every column but {@link #recordKey} comes from the run's own row, never from the caller.
  *
@@ -29,6 +29,10 @@ public class CiScreenshotRecord extends PanacheEntityBase {
 
   @Column(name = "repo_name", nullable = false)
   public String repoName;
+
+  /** The release request's backing branch, {@code release/<qualifiedId>}, from the writer run. */
+  @Column(name = "release_branch", nullable = false)
+  public String releaseBranch;
 
   /** The sources key the run computed: 64 lowercase hex. */
   @Column(name = "record_key", nullable = false, length = 64)

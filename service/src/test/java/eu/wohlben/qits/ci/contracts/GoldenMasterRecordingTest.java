@@ -520,7 +520,7 @@ class GoldenMasterRecordingTest {
               null,
               BEARER),
           new Interaction(
-              ProviderStates.A_RUNNING_QA_RUN_WITH_NO_SCREENSHOT_RECORD,
+              ProviderStates.A_RUNNING_SCREENSHOT_BASELINES_AUTOMATION_WITH_NO_SCREENSHOT_RECORD,
               "putRunScreenshotRecord",
               "PUT",
               "/ci/api/runs/{runId}/screenshot-records/{key}",

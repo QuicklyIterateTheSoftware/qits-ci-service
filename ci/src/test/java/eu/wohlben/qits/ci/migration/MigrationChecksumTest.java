@@ -181,7 +181,7 @@ public class MigrationChecksumTest {
         "5eb46315b8bea2278201ca178ef3358c876bc0087fa3177a9dfb10b0959bb3b8");
     PINS.put(
         "V46__screenshot_records.sql",
-        "fae5f8d6c6e1b9423d8e095ad175005c582b6d19c538cf65c6eced5c64dddcbc");
+        "d7729579ee4549cdd3235dc8168829aca732a9fdf1410a1a51028674f3406ddc");
   }
 
   @Test

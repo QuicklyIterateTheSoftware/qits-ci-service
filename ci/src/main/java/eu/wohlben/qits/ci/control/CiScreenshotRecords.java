@@ -48,12 +48,13 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
 /**
- * Screenshot records (qits-3449): per (repository, sources key, renderer image), the outputs of one
- * complete screenshot render, so a later run with the same sources can skip the render.
+ * Screenshot records (qits-3449): per (repository, release request, sources key, renderer image),
+ * the outputs of one complete screenshot render, so a later run of the same request with the same
+ * sources can skip the render.
  *
  * <p>The API's checks (key, run binding, status) are {@code CiScreenshotRecordController}'s. This
- * class holds what follows: who may write, the renderer image a run used, the body's rules, the
- * canonical document, storage and retention.
+ * class holds what follows: who may write and read, the renderer image a run used, the body's rules,
+ * the canonical document, storage, the sources check and retention.
  */
 @ApplicationScoped
 public class CiScreenshotRecords {
@@ -66,7 +67,7 @@ public class CiScreenshotRecords {
   /** A renderer image pinned by digest. */
   static final Pattern DIGEST_PIN = Pattern.compile(".+@sha256:[0-9a-f]{64}");
 
-  /** The automation kind that may write records besides a QA run. */
+  /** The only automation kind that may write records. */
   public static final String SCREENSHOT_BASELINES_KIND = "screenshot-baselines";
 
   public static final int MAX_REFERENCES = 200_000;
@@ -101,19 +102,23 @@ public class CiScreenshotRecords {
           + SCREENSHOT_BASELINES_KIND
           + ".yml";
 
-  /** How many distinct writer commits a read checks against the git host at most. */
-  static final int MAX_WRITER_COMMITS = 8;
+  /** A release request's backing branch is {@code release/<qualifiedId>}. */
+  static final String RELEASE_BRANCH_PREFIX = "release/";
+
+  /** The automation payload field naming the branch the automation ran at. */
+  static final String BASE_REF_FIELD = "baseRef";
 
   /**
-   * The paths a render writes: the kind's {@code :(glob)} output pathspecs, with git's {@code **}/
-   * as zero or more directories. Two commits have the same sources when only these differ.
+   * The exact files a render writes, as full-path matches. Two commits have the same sources when
+   * only these differ; any other path, even under a screenshot directory, is a source.
    */
   static final List<Pattern> OUTPUT_PATHS =
       List.of(
-          Pattern.compile("(?:.*/)?__screenshots__/.+"),
-          Pattern.compile("(?:.*/)?testing/browser/freezes/.+"),
-          Pattern.compile("(?:.*/)?testing/browser/routes\\.json"),
-          Pattern.compile("(?:.*/)?testing/browser/renderer\\.txt"));
+          Pattern.compile("\\.baselines/(?:[^/]+/)*__screenshots__/(?:[^/]+/)*[^/]+\\.ref"),
+          Pattern.compile(
+              "\\.baselines/(?:[^/]+/)*testing/browser/freezes/(?:[^/]+/)*[^/]+\\.ref"),
+          Pattern.compile("(?:[^/]+/)*testing/browser/routes\\.json"),
+          Pattern.compile("(?:[^/]+/)*testing/browser/renderer\\.txt"));
 
   static final String GITLINK_MODE = "160000";
 
@@ -150,23 +155,48 @@ public class CiScreenshotRecords {
 
   // --- who may write, and with which renderer ---------------------------------------------------
 
-  /**
-   * Whether this run may write records: a release request's QA run ({@code ReleaseRequestChanged})
-   * or a {@code screenshot-baselines} automation run.
-   */
+  /** Whether this run may write records: only a {@code screenshot-baselines} automation run. */
   public boolean mayRecord(CiRun run) {
-    if (CiRunService.RELEASE_REQUEST_EVENT_NAME.equals(run.triggerEventName)) {
-      return true;
-    }
-    if (!CiAutomationComposer.EVENT.equals(run.triggerEventName)
-        || run.triggerEventPayload == null) {
+    if (!CiAutomationComposer.EVENT.equals(run.triggerEventName)) {
       return false;
+    }
+    JsonNode kind = payloadField(run, CiAutomationComposer.KIND_FIELD);
+    return kind != null && SCREENSHOT_BASELINES_KIND.equals(kind.asText());
+  }
+
+  /**
+   * The release request a run belongs to, as its backing branch {@code release/<qualifiedId>}: a QA
+   * run's branch, an automation run's {@code baseRef}, or a release run's request id. Null for any
+   * other run, or when the value is not a release branch.
+   */
+  public String releaseBranchOf(CiRun run) {
+    String branch = null;
+    if (CiRunService.RELEASE_REQUEST_EVENT_NAME.equals(run.triggerEventName)) {
+      branch = run.branch;
+    } else if (CiAutomationComposer.EVENT.equals(run.triggerEventName)) {
+      JsonNode baseRef = payloadField(run, BASE_REF_FIELD);
+      branch = baseRef != null && baseRef.isTextual() ? baseRef.asText() : null;
+    } else if (CiReleaseComposer.RELEASE_EVENT.equals(run.triggerEventName)
+        && run.releaseRequestQualifiedId != null) {
+      // qits-projects names the backing branch release/<qualifiedId>; the tag deleted it by now.
+      branch = RELEASE_BRANCH_PREFIX + run.releaseRequestQualifiedId;
+    }
+    return branch != null
+            && branch.startsWith(RELEASE_BRANCH_PREFIX)
+            && branch.length() > RELEASE_BRANCH_PREFIX.length()
+        ? branch
+        : null;
+  }
+
+  private JsonNode payloadField(CiRun run, String field) {
+    if (run.triggerEventPayload == null) {
+      return null;
     }
     try {
-      JsonNode kind = objectMapper.readTree(run.triggerEventPayload).get(CiAutomationComposer.KIND_FIELD);
-      return kind != null && SCREENSHOT_BASELINES_KIND.equals(kind.asText());
+      JsonNode root = objectMapper.readTree(run.triggerEventPayload);
+      return root == null ? null : root.get(field);
     } catch (IOException | RuntimeException notJson) {
-      return false;
+      return null;
     }
   }
 
@@ -377,12 +407,13 @@ public class CiScreenshotRecords {
       String runId,
       String projectId,
       String repoName,
+      String releaseBranch,
       String commitSha,
       String rendererImage) {}
 
   /**
-   * The answer to a write: what was stored, and another run's row that holds other outputs for the
-   * same key, or null. A disagreement is stored too, so it blocks reuse rather than hides.
+   * The answer to a write: what was stored, and another run's row in the same request that holds
+   * other outputs for the key, or null. A disagreement is stored too, so it blocks reuse.
    */
   public record Stored(CiScreenshotRecordStoredDto stored, CiScreenshotRecord disagreeing) {}
 
@@ -395,14 +426,20 @@ public class CiScreenshotRecords {
     byte[] canonical = canonical(submission);
     String contentSha = sha256(canonical);
     String kindSha = kindScriptSha256();
-    // One writer at a time per (repository, key, renderer, script), so a disagreement is always seen.
+    // One writer at a time per scope, so a disagreement is always seen.
     contents
         .getEntityManager()
         .createNativeQuery("select 1 from (select pg_advisory_xact_lock(hashtextextended(?1, 0))) l")
         .setParameter(
             1,
             String.join(
-                "\n", binding.projectId(), binding.repoName(), key, binding.rendererImage(), kindSha))
+                "\n",
+                binding.projectId(),
+                binding.repoName(),
+                binding.releaseBranch(),
+                key,
+                binding.rendererImage(),
+                kindSha))
         .getSingleResult();
     Instant now = Instant.now();
     contents.insertIfAbsent(
@@ -416,7 +453,13 @@ public class CiScreenshotRecords {
     records.flush();
     CiScreenshotRecord disagreeing =
         records
-            .listFor(binding.projectId(), binding.repoName(), key, binding.rendererImage(), kindSha)
+            .listFor(
+                binding.projectId(),
+                binding.repoName(),
+                binding.releaseBranch(),
+                key,
+                binding.rendererImage(),
+                kindSha)
             .stream()
             .filter(held -> !held.contentSha256.equals(contentSha))
             .findFirst()
@@ -425,6 +468,7 @@ public class CiScreenshotRecords {
     row.id = Ids.newId();
     row.projectId = binding.projectId();
     row.repoName = binding.repoName();
+    row.releaseBranch = binding.releaseBranch();
     row.recordKey = key;
     row.rendererImage = binding.rendererImage();
     row.kindScriptSha256 = kindSha;
@@ -437,14 +481,16 @@ public class CiScreenshotRecords {
     records.persist(row);
     if (disagreeing != null) {
       LOG.warnf(
-          "Run %s recorded screenshots %s for %s/%s key %s, but run %s at %s recorded %s: the key"
-              + " is not reused while they disagree",
-          binding.runId(), contentSha, binding.projectId(), binding.repoName(), key,
+          "Run %s recorded screenshots %s for %s/%s %s key %s, but run %s at %s recorded %s: the"
+              + " key is not reused while they disagree",
+          binding.runId(), contentSha, binding.projectId(), binding.repoName(),
+          binding.releaseBranch(), key,
           disagreeing.runId, disagreeing.commitSha, disagreeing.contentSha256);
     } else {
       LOG.infof(
-          "Run %s recorded screenshots %s for %s/%s key %s (%d references, %d files)",
-          binding.runId(), contentSha, binding.projectId(), binding.repoName(), key,
+          "Run %s recorded screenshots %s for %s/%s %s key %s (%d references, %d files)",
+          binding.runId(), contentSha, binding.projectId(), binding.repoName(),
+          binding.releaseBranch(), key,
           submission.references().size(), submission.files().size());
     }
     return new Stored(
@@ -460,44 +506,34 @@ public class CiScreenshotRecords {
   }
 
   /**
-   * The record a reading run may use: rows for its repository, the key, its renderer and this
-   * qits-ci's kind script, whose writer commit has the reader's sources. A writer at the reader's
-   * commit has them; another writer has them when the git host's diff of the two commits changes
-   * only output paths. 404 when no row is verified; 409 when verified rows disagree.
+   * The record a reading run may use: ALL rows of its repository, its release request, the key, its
+   * renderer and this qits-ci's kind script. 404 when there are none; 409 when their contents
+   * differ; 404 again unless every row's writer commit has the reader's sources. Fail closed: a row
+   * that cannot be checked means render, never a partial answer.
    */
   public CiScreenshotRecordDto find(
       String projectId,
       String repoName,
       String repoId,
+      String releaseBranch,
       String key,
       String rendererImage,
       String readerCommit) {
     String kindSha = kindScriptSha256();
     List<CiScreenshotRecord> rows =
         QuarkusTransaction.requiringNew()
-            .call(() -> records.listFor(projectId, repoName, key, rendererImage, kindSha));
-    Set<String> commits = new LinkedHashSet<>();
-    for (CiScreenshotRecord row : rows) {
-      if (commits.size() < MAX_WRITER_COMMITS || commits.contains(row.commitSha)) {
-        commits.add(row.commitSha);
-      }
-    }
-    Set<String> verifiedCommits = new HashSet<>();
-    for (String commit : commits) {
-      if (sameSources(repoId, readerCommit, commit)) {
-        verifiedCommits.add(commit);
-      }
-    }
-    List<CiScreenshotRecord> verified =
-        rows.stream().filter(row -> verifiedCommits.contains(row.commitSha)).toList();
-    if (verified.isEmpty()) {
-      throw new NotFoundException("no screenshot record of these sources");
+            .call(
+                () ->
+                    records.listFor(
+                        projectId, repoName, releaseBranch, key, rendererImage, kindSha));
+    if (rows.isEmpty()) {
+      throw new NotFoundException("no screenshot record of these sources in " + releaseBranch);
     }
     Set<String> hashes = new LinkedHashSet<>();
-    verified.forEach(r -> hashes.add(r.contentSha256));
+    rows.forEach(r -> hashes.add(r.contentSha256));
     if (hashes.size() > 1) {
       StringBuilder detail = new StringBuilder();
-      for (CiScreenshotRecord r : verified) {
+      for (CiScreenshotRecord r : rows) {
         if (!detail.isEmpty()) {
           detail.append("; ");
         }
@@ -505,19 +541,33 @@ public class CiScreenshotRecords {
             .append(" recorded ").append(r.contentSha256);
       }
       LOG.warnf(
-          "The screenshot records of %s/%s key %s disagree for the sources of %s: %s",
-          projectId, repoName, key, readerCommit, detail);
+          "The screenshot records of %s/%s %s key %s disagree: %s",
+          projectId, repoName, releaseBranch, key, detail);
       throw new ConflictException("the screenshot records of these sources disagree: " + detail);
+    }
+    Set<String> checked = new HashSet<>();
+    for (CiScreenshotRecord row : rows) {
+      if (checked.add(row.commitSha) && !sameSources(repoId, readerCommit, row.commitSha)) {
+        throw new NotFoundException(
+            "the screenshot record written at "
+                + row.commitSha
+                + " could not be verified for the sources of "
+                + readerCommit
+                + "; render again");
+      }
     }
     CiScreenshotRecordContent content =
         QuarkusTransaction.requiringNew().call(() -> contents.findById(hashes.iterator().next()));
     if (content == null) {
       throw new IllegalStateException("screenshot_record names missing content " + hashes);
     }
-    return answer(verified, content);
+    return answer(rows, content);
   }
 
-  /** Whether the writer's commit has the reader's sources, as the git host's diff says. */
+  /**
+   * Whether the writer's commit has the reader's sources: the same commit, or the git host's
+   * complete diff of the two touches only output paths and no gitlink. A git host error is no.
+   */
   boolean sameSources(String repoId, String readerCommit, String writerCommit) {
     if (readerCommit.equals(writerCommit)) {
       return true;
@@ -535,6 +585,7 @@ public class CiScreenshotRecords {
     return new CiScreenshotRecordDto(
         newest.recordKey,
         newest.rendererImage,
+        newest.releaseBranch,
         newest.sourcesTree,
         newest.scriptSha256,
         content.contentSha256,

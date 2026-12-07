@@ -354,4 +354,10 @@ class ConsumerPactVerificationTest {
   Map<String, String> aRunningQaRunWithNoScreenshotRecord() {
     return states.params(ProviderStates.A_RUNNING_QA_RUN_WITH_NO_SCREENSHOT_RECORD);
   }
+
+  @State(ProviderStates.A_RUNNING_SCREENSHOT_BASELINES_AUTOMATION_WITH_NO_SCREENSHOT_RECORD)
+  Map<String, String> aRunningScreenshotBaselinesAutomationWithNoScreenshotRecord() {
+    return states.params(
+        ProviderStates.A_RUNNING_SCREENSHOT_BASELINES_AUTOMATION_WITH_NO_SCREENSHOT_RECORD);
+  }
 }
