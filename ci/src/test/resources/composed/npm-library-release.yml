@@ -580,11 +580,28 @@ steps:
       # the entry is `if-changed`.
       #
       # cdxgen, NOT @cyclonedx/cyclonedx-npm: these repositories' lockfile is `pnpm-lock.yaml` and
-      # cyclonedx-npm reads `package-lock.json` only — there is no flag that changes that. It comes
-      # through the mirror like every other package; `--registry` explicitly, because `npm exec`
-      # resolves the tool itself and the `@qits:` line in ~/.npmrc covers only that scope.
-      npm exec --yes --registry "$npm_read_proxy_url" -- \
-        @cyclonedx/cdxgen@11.2.7 -t pnpm --spec-version 1.6 -o sbom.json .
+      # cyclonedx-npm reads `package-lock.json` only — there is no flag that changes that.
+      # FROM THE PLATFORM'S https REGISTRY, CHECKED AGAINST A PINNED INTEGRITY (qits-3402). Never the
+      # node mirror's plain-http address: with no lockfile, npm takes a tool's integrity from the
+      # packument on the same channel as its tarball, so nothing would check a tool that runs here
+      # with the run's token. `npm pack` fetches the tarball (the ~/.npmrc token for the https host
+      # authenticates it), its sha512 must equal the pin, and `npm exec` runs that file; its
+      # dependencies resolve from the same https registry. The pin is registry.npmjs.org's integrity
+      # for the version, checked against the platform mirror's: a new version needs a new one.
+      cdxgen_version=11.2.7
+      cdxgen_integrity=sha512-kJNDJRzkYzQiEiq8aOnLBu2b7CLJO3vEs1T0zSpYeFXCaLGFBaRdclzz9Q7haOsvd0Yc3KnmZm3NiOqSHsPEqw==
+      cdxgen_registry="$npm_proxy_url"
+      cdxgen_dir=$(mktemp -d)
+      (cd "$cdxgen_dir" && npm pack --loglevel warn --registry "$cdxgen_registry" "@cyclonedx/cdxgen@$cdxgen_version" > /dev/null)
+      cdxgen_tarball="$cdxgen_dir/cyclonedx-cdxgen-$cdxgen_version.tgz"
+      cdxgen_sum=$(node -e 'process.stdout.write("sha512-" + require("crypto").createHash("sha512").update(require("fs").readFileSync(process.argv[1])).digest("base64"))' "$cdxgen_tarball")
+      if [ "$cdxgen_sum" != "$cdxgen_integrity" ]; then
+        echo "sbom: cdxgen $cdxgen_version from $cdxgen_registry has integrity $cdxgen_sum, not the pinned $cdxgen_integrity; it does not run" >&2
+        exit 1
+      fi
+      echo "sbom: cdxgen $cdxgen_version from $cdxgen_registry matches its pinned integrity"
+      npm exec --yes --registry "$cdxgen_registry" --package "$cdxgen_tarball" -- \
+        cdxgen -t pnpm --spec-version 1.6 -o sbom.json .
 
       # THE WORKBENCH, AS THE SECOND DECLARED ARTIFACT — same tree, same version, same run. Built
       # here rather than reused from the fold because no state crosses runs, let alone steps: this

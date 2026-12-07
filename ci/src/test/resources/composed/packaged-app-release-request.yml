@@ -590,11 +590,14 @@ steps:
       }
 
       # Supplied after the install, so the composed lockfile check before this script read the
-      # committed tree, and with the install's own registry configuration.
+      # committed tree. From the platform's https registries, never the node mirror's plain-http
+      # address (qits-3402): no lockfile pins the provider, so npm takes its integrity from the
+      # packument on the same channel as the tarball. Its version follows the repository's vitest,
+      # so no integrity can be pinned here; TLS to the platform is the check.
       coverage_flags=""
       coverage_status=0
-      install_coverage_provider env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
-        "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" || coverage_status=$?
+      install_coverage_provider env npm_config_registry="$npm_proxy_origin/npm/npmjs/" \
+        "npm_config_@qits:registry=$npm_hosted_origin$npm_hosted_path" || coverage_status=$?
       case "$coverage_status" in
         0) coverage_flags="--coverage --coverage-reporters=json" ;;
         2) echo "coverage: no vitest in node_modules, so there is nothing to measure" ;;

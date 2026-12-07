@@ -622,14 +622,32 @@ steps:
       # code. AFTER the image build on purpose: `.sbom/` is inside the `--local context=.` the
       # builder uploads, and a document written before it would be a file in the image's context.
       #
-      # cdxgen at npm-library.yml's pin, through the mirror, `--registry` explicitly for the reason
-      # given there (`npm exec` resolves the tool itself). NO `-t pnpm`, unlike npm-library: an `-app`
+      # cdxgen at npm-library.yml's pin and by its means. NO `-t pnpm`, unlike npm-library: an `-app`
       # commits `package-lock.json`, and cdxgen detects the project type from the lockfile it finds.
       # It reads the lockfile rather than an installed tree, which is why the step needs no `npm ci`
       # — the install happens inside the Dockerfile.
       mkdir -p .sbom
-      npm exec --yes --registry "${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" -- \
-        @cyclonedx/cdxgen@11.2.7 --spec-version 1.6 -o .sbom/sbom.json .
+      # FROM THE PLATFORM'S https REGISTRY, CHECKED AGAINST A PINNED INTEGRITY (qits-3402). Never the
+      # node mirror's plain-http address: with no lockfile, npm takes a tool's integrity from the
+      # packument on the same channel as its tarball, so nothing would check a tool that runs here
+      # with the run's token. `npm pack` fetches the tarball (the ~/.npmrc token for the https host
+      # authenticates it), its sha512 must equal the pin, and `npm exec` runs that file; its
+      # dependencies resolve from the same https registry. The pin is registry.npmjs.org's integrity
+      # for the version, checked against the platform mirror's: a new version needs a new one.
+      cdxgen_version=11.2.7
+      cdxgen_integrity=sha512-kJNDJRzkYzQiEiq8aOnLBu2b7CLJO3vEs1T0zSpYeFXCaLGFBaRdclzz9Q7haOsvd0Yc3KnmZm3NiOqSHsPEqw==
+      cdxgen_registry="https://mirror.qits.$qits_domain/npm/npmjs/"
+      cdxgen_dir=$(mktemp -d)
+      (cd "$cdxgen_dir" && npm pack --loglevel warn --registry "$cdxgen_registry" "@cyclonedx/cdxgen@$cdxgen_version" > /dev/null)
+      cdxgen_tarball="$cdxgen_dir/cyclonedx-cdxgen-$cdxgen_version.tgz"
+      cdxgen_sum=$(node -e 'process.stdout.write("sha512-" + require("crypto").createHash("sha512").update(require("fs").readFileSync(process.argv[1])).digest("base64"))' "$cdxgen_tarball")
+      if [ "$cdxgen_sum" != "$cdxgen_integrity" ]; then
+        echo "sbom: cdxgen $cdxgen_version from $cdxgen_registry has integrity $cdxgen_sum, not the pinned $cdxgen_integrity; it does not run" >&2
+        exit 1
+      fi
+      echo "sbom: cdxgen $cdxgen_version from $cdxgen_registry matches its pinned integrity"
+      npm exec --yes --registry "$cdxgen_registry" --package "$cdxgen_tarball" -- \
+        cdxgen --spec-version 1.6 -o .sbom/sbom.json .
 
       # --- the source maps (qits-2765) ----------------------------------------------------------------
       # ONLY WHEN DECLARED: `- { type: docs, name: "@sourcemaps/<application>" }` in the repository's

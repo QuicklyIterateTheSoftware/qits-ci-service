@@ -570,12 +570,15 @@ steps:
         return "$_status"
       }
 
-      # No arguments: write_npmrc above already put the registries and the bearer in ~/.npmrc, and
-      # the scratch directory has no project .npmrc to outrank it. After the install, as in
-      # spa-frontend.yml, so the committed lockfile is what pnpm installed.
+      # The platform's https registries, never the node mirror's plain-http address that
+      # write_npmrc put in ~/.npmrc (qits-3402): see spa-frontend.yml. The bearer comes from
+      # ~/.npmrc, keyed by the https hosts, and the scratch directory has no project .npmrc to
+      # outrank it. After the install, as in spa-frontend.yml, so the committed lockfile is what
+      # pnpm installed.
       coverage_flags=""
       coverage_status=0
-      install_coverage_provider || coverage_status=$?
+      install_coverage_provider env npm_config_registry="$npm_proxy_url" \
+        "npm_config_@qits:registry=$npm_hosted_url" || coverage_status=$?
       case "$coverage_status" in
         0) coverage_flags="--coverage --coverage-reporters=json" ;;
         2) echo "coverage: no vitest in node_modules, so there is nothing to measure" ;;

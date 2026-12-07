@@ -257,7 +257,8 @@
 #                         different `<v>` would be a qits-ci bug, not a recipe one.
 #   cyclonedx-maven       PINNED in the text: `org.cyclonedx:cyclonedx-maven-plugin:2.9.1`.
 #   cdxgen (npm-library, app)
-#                         PINNED in the text: `@cyclonedx/cdxgen@11.2.7`.
+#                         PINNED in the text: `cdxgen_version=11.2.7`, its tarball checked
+#                         against the `cdxgen_integrity` beside it (qits-3402).
 #   the musl/zlib tarballs (daemon)
 #                         PINNED BY THIS BUILD'S OWN TREE: the coordinate is read out of the
 #                         repository's `docker/Dockerfile.musl-builder` at the checked-out rev and
