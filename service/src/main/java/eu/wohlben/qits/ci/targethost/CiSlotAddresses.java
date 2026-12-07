@@ -157,7 +157,9 @@ public class CiSlotAddresses {
      * modules from qits-artifacts first, then qits-mirror's cache of proxy.golang.org (qits-3107),
      * then {@code off}. Each entry answers 404 for a module it does not hold, so the go command
      * falls through; the mirror never asks upstream for a module under {@link #goModulePrefix()}.
-     * Both hosts are gated: BOOTSTRAP gives go their credential through {@code GOAUTH}.
+     * Both hosts are gated: BOOTSTRAP gives go their credential through {@code GOAUTH}. On a node
+     * with the artifacts mirror on, the node's runner replaces this value with its node mirror's
+     * and sets {@code QITS_NODE_GOPROXY} to match, which the Go origin check accepts (qits-3308).
      */
     public String goProxy() {
       return origin(ARTIFACTS_HOST) + GO_HOSTED_PATH + "," + origin(MIRROR_HOST) + GO_CACHE_PATH

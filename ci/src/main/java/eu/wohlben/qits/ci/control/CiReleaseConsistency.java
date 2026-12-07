@@ -24,6 +24,10 @@ import java.util.Map;
  *       repository's name — it is the provider identity of the golden masters, or the consumer
  *       identity a repository's pacts are published under, and the latter is the repository's name
  *       (qits-platform-access-cli's nine pacts are its CLI's, not its deployed MCP service's).
+ *       It may also be {@code qits-<host>}, the application whose host {@code deployments.yml}'s
+ *       {@code host:} serves (qits-3299): a service that took over another application's host
+ *       takes over its contracts too. qits-githost-goservice deploys as itself, serves {@code
+ *       githost} and publishes the golden masters as {@code qits-githost}.
  * </ul>
  *
  * <p><b>Only what is present is compared.</b> A repository with no {@code deployments.yml} deploys
@@ -50,6 +54,12 @@ public final class CiReleaseConsistency {
 
   /** The key in {@link #DEPLOYMENTS_PATH} naming the application; absent means the repository's. */
   static final String APPLICATION_KEY = "application";
+
+  /** The key in {@link #DEPLOYMENTS_PATH} naming the DNS label the application is served at. */
+  static final String HOST_KEY = "host";
+
+  /** What a host label is prefixed with to name the application it belongs to. */
+  static final String HOST_APPLICATION_PREFIX = "qits-";
 
   /** The namespace every application's image is pushed under. */
   static final String IMAGE_NAMESPACE = "qits/";
@@ -101,10 +111,16 @@ public final class CiReleaseConsistency {
     }
     CiContracts contracts = slots.contracts();
     String repository = repo.display();
+    Object host = root == null ? null : root.get(HOST_KEY);
+    String hostApplication =
+        host instanceof String label && !label.isBlank()
+            ? HOST_APPLICATION_PREFIX + label.trim()
+            : null;
     if (contracts != null
         && contracts.application() != null
         && !application.equals(contracts.application())
-        && !repository.equals(contracts.application())) {
+        && !repository.equals(contracts.application())
+        && !contracts.application().equals(hostApplication)) {
       refusals.add(
           "release.yml's contracts application is `"
               + contracts.application()
@@ -112,9 +128,12 @@ public final class CiReleaseConsistency {
               + deployed
               + " and the repository is `"
               + repository
-              + "`: it must be one of them ("
+              + "`"
+              + (hostApplication == null ? "" : " and its host names `" + hostApplication + "`")
+              + ": it must be one of them ("
               + application
               + (application.equals(repository) ? "" : " or " + repository)
+              + (hostApplication == null ? "" : " or " + hostApplication)
               + ")");
     }
     return refusals.isEmpty() ? null : String.join("; ", refusals);

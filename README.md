@@ -716,12 +716,25 @@ so the prelude's `/tmp/qits-go-origins.sh` checks what can get around that, read
 `go mod edit -json`/`go work edit -json` and the environment with `go env` (so quoting, the go env
 file and `GOROOT/go.env` are read as go reads them): a `replace` or `go.work`
 `use` naming an absolute path or a directory outside the checkout, `GOFLAGS` with `-insecure`, `-modfile`
-or `-mod=mod` in any spelling, `GOINSECURE`, a `GOPROXY` entry that is not `https://`, `direct` or `off`, a `GOSUMDB` other than
+or `-mod=mod` in any spelling, `GOINSECURE`, a `GOPROXY` entry that is not `https://`, `direct` or `off` (unless it is exactly one of the
+plain `http` entries of `QITS_NODE_GOPROXY`, below), a `GOSUMDB` other than
 `sum.golang.org` (optionally through an https address under `qits.$QITS_DOMAIN`), a `GOWORK` other
 than `off` or a go.work in the checkout, and a `GONOSUMDB`/`GOPRIVATE`/`GONOPROXY` naming anything but
 the platform's own module prefix `qits.$QITS_DOMAIN`. It says nothing in a tree with no `go.mod`.
 The lease sets `GONOSUMDB=qits.<domain>` for every step, and `GOPROXY` in the same place
 (`CiSlotAddresses.Plane#goProxy`) once qits-mirror serves Go modules (qits-3107).
+
+**On a node with the artifacts mirror on, Go reads through the node mirror** (qits-3308), like Maven
+and npm (qits-3004). The node's runner replaces the lease's `GOPROXY` with the node mirror's two Go
+paths, then `off`, and sets `QITS_NODE_GOPROXY` to the same value. The node mirror is plain
+`http://<gateway>:47380`, so the origin check accepts a plain `http` entry only when it is exactly one
+of `QITS_NODE_GOPROXY`'s, each `http://<IPv4>:<port>/artifacts/registry|mirror/<path>`; any other is
+refused as before. Go takes an `http` GOPROXY entry without `GOINSECURE` (that is for direct VCS
+fetches), and sends `GOAUTH` and netrc credentials over https only, so the node mirror gets none: it
+reads upstream with its own credential. `go.sum` and the checksum database check every module as
+before. A Go image build gets the value through its `GOPROXY` build arg. Go falls through to the next
+entry only on 404 or 410, so a node mirror that fails mid-run fails that run's misses (502), as for
+Maven and npm; the next lease is routed only after the runner reaches the mirror again.
 
 **The `~/.npmrc` form only works for a repository that commits no `.npmrc` of its own.** npm and
 pnpm rank a project `.npmrc` above the user one, so in a repo that commits registry routing (a

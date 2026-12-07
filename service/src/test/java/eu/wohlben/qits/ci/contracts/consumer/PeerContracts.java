@@ -102,7 +102,7 @@ final class PeerContracts {
   static final String CONSUMER = "qits-ci-service";
 
   static final GoldenMasters PROJECTS = GoldenMasters.of("qits-projects-service", "qits-projects");
-  static final GoldenMasters GITHOST = GoldenMasters.of("qits-githost-service", "qits-githost");
+  static final GoldenMasters GITHOST = GoldenMasters.of("qits-githost-goservice", "qits-githost");
   static final GoldenMasters ARTIFACTS = GoldenMasters.of("qits-artifacts-service", "qits-artifacts");
   static final GoldenMasters IDP = GoldenMasters.of("qits-idp-service", "qits-idp");
   static final GoldenMasters SYSTEM = GoldenMasters.of("qits-system-service", "qits-system");

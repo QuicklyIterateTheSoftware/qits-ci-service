@@ -34,7 +34,7 @@
          and the mandatory -Dqits.variant=oauth|forwardauth|local auth profiles. -->
     <groupId>eu.wohlben.qits</groupId>
     <artifactId>qits-ci</artifactId>
-    <version>2026.1206.223511</version>
+    <version>2026.1207.95501</version>
     <packaging>pom</packaging>
     <name>qits-ci</name>
 
@@ -76,7 +76,7 @@
              Do NOT hand-edit it to chase a release you just made: a hand-written pin asserts a
              pairing nobody gated, and the next bump overwrites it regardless. -->
         <qits.ci-daemon-protocol.version>2026.1202.211153</qits.ci-daemon-protocol.version>
-        <qits.eventstream.version>2026.1204.140914</qits.eventstream.version>
+        <qits.eventstream.version>2026.1207.83810</qits.eventstream.version>
         <qits.auth-core.version>2026.1129.90331</qits.auth-core.version>
         <!-- qits-http-core's QitsHttpClients: every hand-rolled java.net.http client under
              service/…/{githost,projects,registry,idp}/ is wrapped through it, so the CLIENT span and
@@ -137,18 +137,18 @@
              qits-platform-maintenance moves it like any internal pin, on a maintenance/* branch, and
              THIS repository's own release request is what gates the move. Do not hand-edit it to
              chase a release. -->
-        <qits.platform-access-cli-binary.version>2026.1206.133717</qits.platform-access-cli-binary.version>
+        <qits.platform-access-cli-binary.version>2026.1207.84637</qits.platform-access-cli-binary.version>
         <!-- pact-jvm's JUnit 5 provider, for contracts/ConsumerPactVerificationTest: the version every
              provider on the estate verifies with, so a consumer's pact is read the same way. -->
         <pact.version>4.7.5</pact.version>
         <!-- The other providers' golden masters (qits-1149), test scope: what this repository's
              consumer pacts against qits-projects, qits-githost, qits-artifacts, qits-idp and qits-system are
              built from (contracts/consumer/). Bumped like every internal pin. -->
-        <qits.projects-golden-masters.version>2026.1206.74635</qits.projects-golden-masters.version>
-        <qits.githost-golden-masters.version>2026.1109.41303</qits.githost-golden-masters.version>
-        <qits.artifacts-golden-masters.version>2026.1206.123542</qits.artifacts-golden-masters.version>
+        <qits.projects-golden-masters.version>2026.1206.233755</qits.projects-golden-masters.version>
+        <qits.githost-golden-masters.version>2026.1207.72406</qits.githost-golden-masters.version>
+        <qits.artifacts-golden-masters.version>2026.1207.63116</qits.artifacts-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1202.215958</qits.idp-golden-masters.version>
-        <qits.system-golden-masters.version>2026.1206.202456</qits.system-golden-masters.version>
+        <qits.system-golden-masters.version>2026.1207.4146</qits.system-golden-masters.version>
         <!-- The shared consumer-pact helper (golden-master reader, row builder, pact file) the rows
              above are written with. Released out of the qits-integrations-quarkus reactor. -->
         <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>

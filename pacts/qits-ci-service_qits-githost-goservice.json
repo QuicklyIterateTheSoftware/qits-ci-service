@@ -7,7 +7,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "listGitRepositories"
           },
           "qits-trigger": {
@@ -90,7 +90,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getBlob"
           },
           "qits-trigger": {
@@ -136,7 +136,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getBlob"
           },
           "qits-trigger": {
@@ -183,7 +183,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getBlobById"
           },
           "qits-trigger": {
@@ -229,7 +229,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getBlobById"
           },
           "qits-trigger": {
@@ -276,7 +276,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getBlob"
           },
           "qits-trigger": {
@@ -324,7 +324,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getRootTree"
           },
           "qits-trigger": {
@@ -388,7 +388,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getTree"
           },
           "qits-trigger": {
@@ -503,7 +503,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getTree"
           },
           "qits-trigger": {
@@ -614,7 +614,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getTree"
           },
           "qits-trigger": {
@@ -660,7 +660,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getRootTree"
           },
           "qits-trigger": {
@@ -705,7 +705,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getRootTree"
           },
           "qits-trigger": {
@@ -752,7 +752,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getRootTreeById"
           },
           "qits-trigger": {
@@ -797,7 +797,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-githost-service",
+            "app": "qits-githost-goservice",
             "operationId": "getRootTreeById"
           },
           "qits-trigger": {
@@ -848,6 +848,6 @@
     "plugins": []
   },
   "provider": {
-    "name": "qits-githost-service"
+    "name": "qits-githost-goservice"
   }
 }

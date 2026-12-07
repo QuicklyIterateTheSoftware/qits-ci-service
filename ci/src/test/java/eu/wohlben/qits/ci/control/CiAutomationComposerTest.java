@@ -202,9 +202,11 @@ public class CiAutomationComposerTest {
     // postlude, qits-1687 named the fold on every ending and added the outside-paths report,
     // qits-1563 moved every file the step writes into a mktemp directory of the run's own, and
     // qits-2512 told a push the git host refused by HTTP status apart from a genuine ref
-    // rejection, so the postlude no longer blames the fold for the host's own refusal. And once
+    // rejection, so the postlude no longer blames the fold for the host's own refusal. The kind
+    // file's own install moved with qits-3004 (the lease's npm read urls) and qits-3294 (npm's
+    // replace-registry-host while those urls name the node mirror). And once
     // more with qits-3013, when the kind itself took `qits-cli: true` (the CLI fetch in the
-    // prelude) and the guarded `qits artifacts baselines push` for a repository with
+    // prelude) and the guarded `qits artifacts baselines` pull and push for a repository with
     // `.baselines/`: the golden is now the composition WITH the key, held byte for byte.
     String path = "ci/src/main/resources/platform-pipelines/automations/screenshot-baselines.yml";
     String kindFile = Files.readString(Path.of("..").resolve(path));

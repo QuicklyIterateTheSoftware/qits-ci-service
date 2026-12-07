@@ -152,7 +152,9 @@ public final class CiSlotSpecs {
     env.put("QITS_NPM_REGISTRY_URL", plane.npmRegistryUrl());
     env.put("QITS_NPM_PROXY_URL", plane.npmProxyUrl());
     // Go (epic qits-3101): the platform's own modules are in no public checksum database, so go
-    // skips it for them alone. GOPROXY is the registry, then the mirror (qits-3107).
+    // skips it for them alone. GOPROXY is the registry, then the mirror (qits-3107). A node with
+    // the artifacts mirror on replaces it with its node mirror's and adds QITS_NODE_GOPROXY, the
+    // one plain-http value the Go origin check then accepts (qits-3308).
     env.put("GONOSUMDB", plane.goModulePrefix());
     env.put("GOPROXY", plane.goProxy());
     env.put("QITS_IMAGE_REPOSITORY", value(settings.artifactsImageRepository()));

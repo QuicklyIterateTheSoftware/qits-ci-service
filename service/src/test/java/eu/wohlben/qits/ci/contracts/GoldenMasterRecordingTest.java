@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import eu.wohlben.qits.eventstream.contracts.PublishedEvents;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.response.Response;
 import jakarta.inject.Inject;
@@ -51,6 +52,13 @@ import org.junit.jupiter.api.Test;
  * committed {@code .json} no interaction produces any more. {@code -Dgolden.update=true} (or {@code
  * QITS_GOLDEN_UPDATE=true}) rewrites instead, and deletes such stale files; see {@link
  * GoldenFiles}.
+ *
+ * <p><b>Each operation's entry names the events its request published</b> (qits-3315, epic
+ * qits-3178): {@code "publishes"}, the sorted distinct {@code QitsEvent.name()}s {@link
+ * PublishedEvents} saw between the state being set up and the response being read — one request's
+ * window, so nothing the state itself published counts, and nothing published after the response
+ * returned is recorded. Written only where the list is not empty; {@code "publishesRecorded":
+ * true} at the top says the index carries the key at all.
  */
 @QuarkusTest
 class GoldenMasterRecordingTest {
@@ -484,6 +492,9 @@ class GoldenMasterRecordingTest {
 
   @Inject ProviderStates states;
 
+  /** The bus's test observer: which events one recorded request published (qits-3315). */
+  @Inject PublishedEvents published;
+
   /**
    * The committed index's frozen params, slug → param → frozen value: what pins a param's frozen id
    * numbers ({@link Freezer#seed(Map, Map)}), read once before recording.
@@ -553,6 +564,7 @@ class GoldenMasterRecordingTest {
       } else {
         frozen.put("listFilteredTo", interaction.listFilteredTo());
       }
+      putPublishes(operation, recorded.publishes());
       if (indexOperations
               .computeIfAbsent(slug, k -> new TreeMap<>())
               .put(interaction.operationId(), operation)
@@ -567,6 +579,7 @@ class GoldenMasterRecordingTest {
     ObjectNode index = JsonNodeFactory.instance.objectNode();
     index.put("formatVersion", FORMAT_VERSION);
     index.put("provider", PROVIDER);
+    index.put("publishesRecorded", true);
     ArrayNode stateArray = index.putArray("states");
     indexStates.forEach(
         (slug, state) -> {
@@ -643,7 +656,21 @@ class GoldenMasterRecordingTest {
    * frozen where.
    */
   record Recorded(
-      JsonNode body, ObjectNode params, Map<String, String> query, Freezer freezer) {}
+      JsonNode body,
+      ObjectNode params,
+      Map<String, String> query,
+      Freezer freezer,
+      List<String> publishes) {}
+
+  /**
+   * An operation's {@code publishes}: the sorted distinct event names its request published, and no
+   * key at all when it published none. Package-private for the machinery test.
+   */
+  static void putPublishes(ObjectNode operation, List<String> publishes) {
+    if (!publishes.isEmpty()) {
+      operation.set("publishes", strings(new TreeSet<>(publishes).stream().toList()));
+    }
+  }
 
   private Recorded record(Interaction interaction) throws IOException {
     ProviderStates.Setup setup = states.setUp(interaction.state());
@@ -684,28 +711,38 @@ class GoldenMasterRecordingTest {
       request = request.noContentType();
     }
     Response response;
+    String raw;
+    List<String> publishes;
+    // The window is this one request: opened after the state is set up (record() ran setUp before
+    // this), so nothing the state published counts, and closed once the answer is read — before
+    // record()'s cleanUp() deletes what the state made.
+    published.start();
     try {
-      response = request.when().request(interaction.method(), expand(interaction.path(), params));
-    } catch (Exception e) {
-      // Exception, not RuntimeException: REST-assured runs on Groovy, which throws the checked
-      // SocketTimeoutException undeclared, so a RuntimeException catch never sees it (qits-2832).
-      if (!readTimedOut(e)) {
-        throw e;
+      try {
+        response = request.when().request(interaction.method(), expand(interaction.path(), params));
+      } catch (Exception e) {
+        // Exception, not RuntimeException: REST-assured runs on Groovy, which throws the checked
+        // SocketTimeoutException undeclared, so a RuntimeException catch never sees it (qits-2832).
+        if (!readTimedOut(e)) {
+          throw e;
+        }
+        // qits-2832: a bare `SocketTimeout Read timed out` at this line named neither the call nor
+        // where the provider sat, and a CI run keeps only the log's tail. Say both, in the one line
+        // surefire's summary prints, while the stuck request is still running server-side.
+        throw new AssertionError(
+            interaction.method()
+                + " "
+                + interaction.path()
+                + " in state '"
+                + interaction.state()
+                + "' got no answer within the client's read timeout; "
+                + stuckRequestThreads(),
+            e);
       }
-      // qits-2832: a bare `SocketTimeout Read timed out` at this line named neither the call nor
-      // where the provider sat, and a CI run keeps only the log's tail. Say both, in the one line
-      // surefire's summary prints, while the stuck request is still running server-side.
-      throw new AssertionError(
-          interaction.method()
-              + " "
-              + interaction.path()
-              + " in state '"
-              + interaction.state()
-              + "' got no answer within the client's read timeout; "
-              + stuckRequestThreads(),
-          e);
+      raw = response.asString();
+    } finally {
+      publishes = published.stop();
     }
-    String raw = response.asString();
     if (response.statusCode() != interaction.status()) {
       throw new AssertionError(
           interaction.method()
@@ -755,7 +792,7 @@ class GoldenMasterRecordingTest {
           }
           query.put(k, frozen);
         });
-    return new Recorded(freezer.freeze(body), frozenParams, query, freezer);
+    return new Recorded(freezer.freeze(body), frozenParams, query, freezer, publishes);
   }
 
   /**

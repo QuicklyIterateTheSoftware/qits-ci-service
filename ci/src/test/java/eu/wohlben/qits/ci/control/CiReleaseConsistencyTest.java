@@ -99,6 +99,28 @@ public class CiReleaseConsistencyTest {
   }
 
   @Test
+  public void aContractsApplicationNamingTheServedHostPasses() {
+    // qits-githost-goservice's shape (qits-3299): it deploys as itself, serves the `githost` host
+    // and publishes the golden masters as qits-githost.
+    assertNull(
+        CiReleaseConsistency.refusal(
+            REPO, release("qits/bar", "qits-githost"), deployments("bar") + "host: githost\n"));
+  }
+
+  @Test
+  public void aContractsApplicationNamingAnotherHostIsRefusedNamingTheHost() {
+    String refusal =
+        CiReleaseConsistency.refusal(
+            REPO, release("qits/bar", "qits-other"), deployments("bar") + "host: githost\n");
+
+    assertEquals(
+        "release.yml's contracts application is `qits-other` but deployments.yml's application is"
+            + " `bar` and the repository is `qits-foo-service` and its host names `qits-githost`:"
+            + " it must be one of them (bar or qits-foo-service or qits-githost)",
+        refusal);
+  }
+
+  @Test
   public void bothMismatchesAreNamedInOneRefusal() {
     String refusal =
         CiReleaseConsistency.refusal(REPO, release("qits/foo", "foo"), deployments("bar"));

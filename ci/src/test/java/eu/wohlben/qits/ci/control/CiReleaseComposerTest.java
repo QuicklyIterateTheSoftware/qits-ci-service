@@ -4171,6 +4171,94 @@ public class CiReleaseComposerTest {
     goCheck(tree, Map.of("GOPROXY", "HTTPS://mirror.qits.example.org/go,DIRECT|off"), null);
   }
 
+  /** The node mirror's two Go entries as the runner routes a CI lease to them (qits-3308). */
+  private static final String NODE_HOSTED = "http://172.31.0.1:47380/artifacts/registry/artifacts/go/go";
+
+  private static final String NODE_CACHE = "http://172.31.0.1:47380/artifacts/mirror/mirror/go/golang";
+
+  private static final String NODE_GOPROXY = NODE_HOSTED + "," + NODE_CACHE + ",off";
+
+  @Test
+  public void theGoCheckAcceptsExactlyTheNodeMirrorTheRunnerRoutedTheLeaseTo(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    // The runner's override: GOPROXY and QITS_NODE_GOPROXY both the node's value.
+    goCheck(tree, Map.of("GOPROXY", NODE_GOPROXY, "QITS_NODE_GOPROXY", NODE_GOPROXY), null);
+    // One routed entry among https ones, and either separator, still passes.
+    goCheck(
+        tree,
+        Map.of(
+            "GOPROXY",
+            NODE_CACHE + "|https://mirror.qits.example.org/mirror/go/golang,off",
+            "QITS_NODE_GOPROXY",
+            NODE_GOPROXY),
+        null);
+  }
+
+  @Test
+  public void theGoCheckRefusesEveryOtherPlainHttpEntryOnARoutedLease(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    for (String bad :
+        List.of(
+            "http://172.31.0.1:47380/artifacts/registry/artifacts/go/other",
+            "http://172.31.0.2:47380/artifacts/registry/artifacts/go/go",
+            "http://172.31.0.1:47381/artifacts/mirror/mirror/go/golang",
+            NODE_CACHE + "/",
+            "HTTP://172.31.0.1:47380/artifacts/mirror/mirror/go/golang",
+            "http://proxy.example")) {
+      goCheck(
+          tree,
+          Map.of("GOPROXY", NODE_HOSTED + "," + bad + ",off", "QITS_NODE_GOPROXY", NODE_GOPROXY),
+          "qits-ci: GOPROXY names "
+              + bad
+              + "; an entry is an https:// address, direct, off or this lease's node mirror\n");
+    }
+  }
+
+  @Test
+  public void theGoCheckRefusesTheNodeMirrorOnALeaseTheRunnerDidNotRoute(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    goCheck(
+        tree,
+        Map.of("GOPROXY", NODE_GOPROXY),
+        "qits-ci: GOPROXY names " + NODE_HOSTED + "; an entry is an https:// address, direct or off\n");
+  }
+
+  @Test
+  public void theGoCheckRefusesAQitsNodeGoproxyThatIsNoNodeMirrorAddress(
+      @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
+    // A QITS_NODE_GOPROXY of any other shape opens nothing: it is refused itself, so it cannot
+    // widen what GOPROXY may name.
+    assumeGo();
+    Path tree = Files.createDirectories(work.resolve("tree"));
+    write(tree, "go.mod", "module qits.example.org/x\n");
+    for (String bad :
+        List.of(
+            "http://proxy.example/artifacts/registry/go",
+            "http://172.31.0.1:47380/elsewhere/go",
+            "https://172.31.0.1:47380/artifacts/registry/go",
+            "direct",
+            "http://172.31.0.1:47380/artifacts/registry/go?x=1",
+            "http://user@172.31.0.1:47380/artifacts/registry/go")) {
+      goCheck(
+          tree,
+          Map.of("GOPROXY", bad + ",off", "QITS_NODE_GOPROXY", bad + ",off"),
+          "qits-ci: QITS_NODE_GOPROXY names " + bad + ", which is no node mirror address\n");
+    }
+    goCheck(
+        tree,
+        Map.of("GOPROXY", NODE_GOPROXY, "QITS_NODE_GOPROXY", NODE_HOSTED + "\n" + NODE_CACHE),
+        "qits-ci: QITS_NODE_GOPROXY spans several lines, so it names no node mirror\n");
+  }
+
   @Test
   public void theGoCheckAllowsOnlyGosOwnChecksumDatabaseOptionallyThroughThePlatform(
       @org.junit.jupiter.api.io.TempDir Path work) throws Exception {
