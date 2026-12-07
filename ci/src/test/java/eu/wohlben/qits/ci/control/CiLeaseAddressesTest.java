@@ -51,7 +51,7 @@ public class CiLeaseAddressesTest {
     assertEquals(2, lines.size(), refusal);
     assertTrue(lines.get(0).startsWith(".config/qits/release.yml 'release-request' step 0: "));
     assertTrue(lines.get(0).contains("replaces the QITS_MAVEN_CENTRAL_URL"), lines.get(0));
-    assertTrue(lines.get(0).contains("\"${QITS_MAVEN_CENTRAL_URL:-https://…}\""), lines.get(0));
+    assertTrue(lines.get(0).contains("\"${QITS_MAVEN_CENTRAL_URL:-https://...}\""), lines.get(0));
     assertTrue(lines.get(1).contains("-Dqits.maven.repository.url=https://"), lines.get(1));
     assertTrue(lines.get(1).contains("replaces the QITS_MAVEN_REPOSITORY_URL"), lines.get(1));
   }

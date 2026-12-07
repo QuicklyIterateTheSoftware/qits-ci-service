@@ -154,7 +154,7 @@ public final class CiLeaseAddresses {
         + " credential, and the platform's https address then answers 401. Let the lease's value"
         + " win: `\"${"
         + name
-        + ":-https://…}\"`, and pass `\"$"
+        + ":-https://...}\"`, and pass `\"$"
         + name
         + "\"` to Maven's -D option. (qits-3462)";
   }
