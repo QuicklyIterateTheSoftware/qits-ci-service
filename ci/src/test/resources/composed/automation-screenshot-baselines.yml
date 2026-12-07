@@ -5,7 +5,7 @@ when:
   - kind: { exact: 'screenshot-baselines' }
 steps:
   - name: 'screenshot-baselines'
-    timeout-seconds: 3600
+    timeout-seconds: 1800
     script: |
       set -eu
       # --- platform prelude: the screenshot-baselines automation ---
