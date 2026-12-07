@@ -1756,6 +1756,12 @@ public class CiEventTriggerService {
               deployments.status() == CiConfigSource.FileLookup.Status.FOUND
                   ? deployments.content()
                   : null);
+      // THE LEASE'S DEPENDENCY ADDRESSES (qits-3462): a step that replaces one with a value of its
+      // own gets 401 on a routed node. Its refusal joins the others, so the first QA step prints it.
+      String addresses = CiLeaseAddresses.refusal(slots, archetypeSlots);
+      if (addresses != null) {
+        qaRefusal = qaRefusal == null ? addresses : qaRefusal + "\n" + addresses;
+      }
       // THE PACT PARITY CHECK (qits-2465), for a repository whose contracts declare a mirror: its
       // pacts at the fold against the counterpart's at its newest release. A refusal joins the
       // consistency check's, one line below it, so the first QA step prints both.

@@ -3,6 +3,7 @@ package eu.wohlben.qits.ci.control;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import eu.wohlben.qits.ci.control.CiPipeline.CiStepDecl;
@@ -171,6 +172,14 @@ public class PackagedReleaseArchetypesTest {
       assertNotNull(recipe.releaseRequest(), name + " declares no release-request: slot");
       assertFalse(
           recipe.releaseRequest().steps().isEmpty(), name + " declares an empty release-request:");
+    }
+  }
+
+  /** qits-3462: a packaged recipe never replaces an address the lease gives a step. */
+  @Test
+  public void noPackagedArchetypeReplacesTheLeasesDependencyAddresses() throws Exception {
+    for (String name : names()) {
+      assertNull(CiLeaseAddresses.refusal(recipe(name), null), name);
     }
   }
 
