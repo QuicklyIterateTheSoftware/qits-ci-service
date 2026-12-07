@@ -2,10 +2,13 @@ package eu.wohlben.qits.ci.contracts;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import eu.wohlben.qits.ci.control.CiAutomationComposer;
 import eu.wohlben.qits.ci.control.CiDaemonPins;
 import eu.wohlben.qits.ci.control.CiEventTriggerService;
 import eu.wohlben.qits.ci.control.CiRepoRef;
 import eu.wohlben.qits.ci.control.CiRunService;
+import eu.wohlben.qits.ci.control.CiScreenshotRecords;
+import eu.wohlben.qits.ci.control.CiSlot;
 import eu.wohlben.qits.ci.control.PlatformPipelineSwitch;
 import eu.wohlben.qits.ci.daemonhost.CiStepRelay;
 import eu.wohlben.qits.ci.entity.CiReleaseAnnouncement;
@@ -17,7 +20,9 @@ import eu.wohlben.qits.ci.entity.CiScmRelease;
 import eu.wohlben.qits.ci.entity.CiStep;
 import eu.wohlben.qits.ci.entity.CiStepStatus;
 import eu.wohlben.qits.ci.entity.CiTriggerType;
+import eu.wohlben.qits.ci.dto.CiScreenshotRecordSubmission;
 import eu.wohlben.qits.ci.entity.ExpectedStepDurations;
+import eu.wohlben.qits.ci.entity.StepImages;
 import eu.wohlben.qits.ci.githost.FakeGitHostRepoListing;
 import eu.wohlben.qits.ci.githost.StubGitHost;
 import eu.wohlben.qits.ci.idp.RunCommissions;
@@ -26,6 +31,8 @@ import eu.wohlben.qits.ci.persistence.CiReleaseAnnouncementRepository;
 import eu.wohlben.qits.ci.persistence.CiReportRepository;
 import eu.wohlben.qits.ci.persistence.CiRunRepository;
 import eu.wohlben.qits.ci.persistence.CiScmReleaseRepository;
+import eu.wohlben.qits.ci.persistence.CiScreenshotRecordContentRepository;
+import eu.wohlben.qits.ci.persistence.CiScreenshotRecordRepository;
 import eu.wohlben.qits.ci.persistence.CiStepRepository;
 import eu.wohlben.qits.ci.registry.StagedImagePins;
 import io.quarkus.narayana.jta.QuarkusTransaction;
@@ -229,6 +236,62 @@ public class ProviderStates {
    */
   public static final String A_QUEUED_RUN_OF_THE_PROJECT = "a queued run of the project";
 
+  /**
+   * A QA run of release request {@code contract-rr} (branch {@code release/contract-rr}), RUNNING,
+   * holding a ci-run token (the {@code authorization} param) and a pinned ci-slot digest. The same
+   * request's screenshot-baselines automation ({@code writerRunId}, baseRef {@code
+   * release/contract-rr}) recorded {@code key} at the QA run's commit, so the read needs no git host:
+   * 2 references and 1 file (qits-3449).
+   */
+  public static final String A_RUNNING_QA_RUN_WITH_A_SCREENSHOT_RECORD =
+      "a running release request QA run with a screenshot record";
+
+  /** The same run with no screenshot record for {@code key}: GET 404 (qits-3449). */
+  public static final String A_RUNNING_QA_RUN_WITH_NO_SCREENSHOT_RECORD =
+      "a running release request QA run with no screenshot record";
+
+  /**
+   * A RUNNING screenshot-baselines automation run of release request {@code contract-rr} (baseRef
+   * {@code release/contract-rr}), with a ci-run token and a pinned ci-slot digest, and no screenshot
+   * record for {@code key}: PUT 200 (qits-3449). Only such a run may write.
+   */
+  public static final String A_RUNNING_SCREENSHOT_BASELINES_AUTOMATION_WITH_NO_SCREENSHOT_RECORD =
+      "a running screenshot-baselines automation run with no screenshot record";
+
+  /** The release request both screenshot states' runs belong to. */
+  static final String SCREENSHOT_RELEASE_BRANCH = "release/contract-rr";
+
+  /** The sources tree and script both screenshot record states' key is derived from. */
+  static final String SCREENSHOT_TREE = "c".repeat(40);
+
+  static final String SCREENSHOT_SCRIPT = "d".repeat(64);
+
+  /** The sources key both screenshot record states use: 811f406e…ff7e8. */
+  static final String SCREENSHOT_KEY =
+      CiScreenshotRecords.keyOf(SCREENSHOT_TREE, SCREENSHOT_SCRIPT);
+
+  /** The ci-slot digest both screenshot record states' runs pinned. */
+  static final String SCREENSHOT_RENDERER =
+      "registry.qits.example.test/qits/build-images/ci-slot@sha256:" + "b".repeat(64);
+
+  /** The record the screenshot record state holds, and the body the PUT recordings send. */
+  static final CiScreenshotRecordSubmission SCREENSHOT_RECORD =
+      new CiScreenshotRecordSubmission(
+          SCREENSHOT_TREE,
+          SCREENSHOT_SCRIPT,
+          List.of(
+              new CiScreenshotRecordSubmission.Reference(
+                  ".baselines/src/app/home/__screenshots__/home.spec.ts/home-desktop.png.ref",
+                  "1".repeat(64),
+                  48213),
+              new CiScreenshotRecordSubmission.Reference(
+                  ".baselines/src/app/home/__screenshots__/home.spec.ts/home-mobile.png.ref",
+                  "2".repeat(64),
+                  20117)),
+          List.of(
+              new CiScreenshotRecordSubmission.File(
+                  "src/testing/browser/routes.json", "eyJyb3V0ZXMiOlsiLyJdfQ==")));
+
   /** The automation kind the ReleaseRequestAutomation state names: a packaged kind file. */
   static final String AUTOMATION_KIND = "entity-diagram";
 
@@ -265,6 +328,12 @@ public class ProviderStates {
   @Inject CiReportRepository reports;
 
   @Inject CiScmReleaseRepository scmReleases;
+
+  @Inject CiScreenshotRecords screenshotRecords;
+
+  @Inject CiScreenshotRecordRepository screenshotRecordRows;
+
+  @Inject CiScreenshotRecordContentRepository screenshotContents;
 
   @Inject CiReleaseAnnouncementRepository announcements;
 
@@ -348,6 +417,13 @@ public class ProviderStates {
     states.put(A_FINISHED_RUN_OF_THE_PROJECT, this::aFinishedRunOfTheProject);
     states.put(A_RUNNING_RUN_OF_THE_PROJECT, this::aRunningRunOfTheProject);
     states.put(A_QUEUED_RUN_OF_THE_PROJECT, this::aQueuedRunOfTheProject);
+    states.put(
+        A_RUNNING_QA_RUN_WITH_A_SCREENSHOT_RECORD, this::aRunningQaRunWithAScreenshotRecord);
+    states.put(
+        A_RUNNING_QA_RUN_WITH_NO_SCREENSHOT_RECORD, this::aRunningQaRunWithNoScreenshotRecord);
+    states.put(
+        A_RUNNING_SCREENSHOT_BASELINES_AUTOMATION_WITH_NO_SCREENSHOT_RECORD,
+        this::aRunningScreenshotBaselinesAutomationWithNoScreenshotRecord);
   }
 
   /** Every state name this provider answers for. */
@@ -405,6 +481,9 @@ public class ProviderStates {
     if (!all.isEmpty()) {
       steps.delete("runId in ?1", all);
       reports.delete("runId in ?1", all);
+      if (screenshotRecordRows.deleteByRuns(all) > 0) {
+        screenshotContents.deleteUnused();
+      }
       runs.delete("id in ?1", all);
     }
     if (!releaseIds.isEmpty()) {
@@ -1279,6 +1358,117 @@ public class ProviderStates {
     QuarkusMock.installMockForType(tokens, RunCommissions.class);
     bearers.grant(RUN_BEARER, RUN_SUBJECT, "qits:ci-run");
     return setup(params);
+  }
+
+  /** {@link #A_RUNNING_QA_RUN_WITH_A_SCREENSHOT_RECORD}. */
+  private Setup aRunningQaRunWithAScreenshotRecord() {
+    Map<String, String> params =
+        ids(
+            Map.of("authorization", RUN_BEARER, "key", SCREENSHOT_KEY),
+            "repositoryId",
+            "runId",
+            "writerRunId");
+    CiRun running = runningQaRun(params);
+    // At the reader's commit, so the read needs no git host.
+    CiRun writer =
+        screenshotAutomation(
+            params.get("writerRunId"), params.get("repositoryId"), 1, CiRunStatus.SUCCESS,
+            running.commitSha);
+    persist(List.of(writer, running), List.of());
+    QuarkusTransaction.requiringNew()
+        .run(
+            () ->
+                screenshotRecords.put(
+                    new CiScreenshotRecords.Binding(
+                        writer.id, writer.projectId, writer.repoName, SCREENSHOT_RELEASE_BRANCH,
+                        running.commitSha, SCREENSHOT_RENDERER),
+                    SCREENSHOT_KEY,
+                    SCREENSHOT_RECORD));
+    bindRunToken(running);
+    return setup(params);
+  }
+
+  /** {@link #A_RUNNING_QA_RUN_WITH_NO_SCREENSHOT_RECORD}. */
+  private Setup aRunningQaRunWithNoScreenshotRecord() {
+    Map<String, String> params =
+        ids(Map.of("authorization", RUN_BEARER, "key", SCREENSHOT_KEY), "repositoryId", "runId");
+    CiRun running = runningQaRun(params);
+    persist(List.of(running), List.of());
+    QuarkusTransaction.requiringNew()
+        .run(
+            () -> {
+              screenshotRecordRows.delete(
+                  "projectId = ?1 and repoName = ?2 and recordKey = ?3",
+                  running.projectId,
+                  running.repoName,
+                  SCREENSHOT_KEY);
+              screenshotContents.deleteUnused();
+            });
+    bindRunToken(running);
+    return setup(params);
+  }
+
+  /** {@link #A_RUNNING_SCREENSHOT_BASELINES_AUTOMATION_WITH_NO_SCREENSHOT_RECORD}. */
+  private Setup aRunningScreenshotBaselinesAutomationWithNoScreenshotRecord() {
+    Map<String, String> params =
+        ids(Map.of("authorization", RUN_BEARER, "key", SCREENSHOT_KEY), "repositoryId", "runId");
+    CiRun running =
+        screenshotAutomation(
+            params.get("runId"), params.get("repositoryId"), 2, CiRunStatus.RUNNING,
+            String.format("%040x", 2));
+    running.finishedAt = null;
+    persist(List.of(running), List.of());
+    QuarkusTransaction.requiringNew()
+        .run(
+            () -> {
+              screenshotRecordRows.delete(
+                  "projectId = ?1 and repoName = ?2 and recordKey = ?3",
+                  running.projectId,
+                  running.repoName,
+                  SCREENSHOT_KEY);
+              screenshotContents.deleteUnused();
+            });
+    bindRunToken(running);
+    return setup(params);
+  }
+
+  /**
+   * A screenshot-baselines automation run of {@link #SCREENSHOT_RELEASE_BRANCH} at fold {@code
+   * fold}, with the screenshot states' pinned ci-slot digest.
+   */
+  private static CiRun screenshotAutomation(
+      String id, String repo, int minute, CiRunStatus status, String fold) {
+    CiRun run =
+        run(id, repo, "maintenance/automations/screenshot-baselines/contract", minute, status);
+    run.triggerEventName = CiAutomationComposer.EVENT;
+    run.configPath = "platform-pipelines/automations/screenshot-baselines.yml";
+    run.triggerEventPayload =
+        "{\"kind\":\"screenshot-baselines\",\"foldSha\":\""
+            + fold
+            + "\",\"baseRef\":\""
+            + SCREENSHOT_RELEASE_BRANCH
+            + "\"}";
+    run.stepImages = StepImages.encode(Map.of(CiSlot.IMAGE_TAG, SCREENSHOT_RENDERER));
+    return run;
+  }
+
+  /** A RUNNING QA run of a release request with the screenshot states' pinned ci-slot digest. */
+  private static CiRun runningQaRun(Map<String, String> params) {
+    CiRun running =
+        run(params.get("runId"), params.get("repositoryId"), SCREENSHOT_RELEASE_BRANCH, 2,
+            CiRunStatus.RUNNING);
+    qa(running, "contract-rr");
+    running.finishedAt = null;
+    running.stepImages = StepImages.encode(Map.of(CiSlot.IMAGE_TAG, SCREENSHOT_RENDERER));
+    return running;
+  }
+
+  /** The run's ci-run token answers as {@link #RUN_BEARER}, as {@link #aRunningRun} arms it. */
+  private void bindRunToken(CiRun running) {
+    ScriptedRunTokens tokens = new ScriptedRunTokens(RUN_SUBJECT);
+    tokens.forRun(running.id, Map.of());
+    QuarkusMock.installMockForType(tokens, RunCommissions.class);
+    bearers.grant(RUN_BEARER, RUN_SUBJECT, "qits:ci-run");
   }
 
   /**

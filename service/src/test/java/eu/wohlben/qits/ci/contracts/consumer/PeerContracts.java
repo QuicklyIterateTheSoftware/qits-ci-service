@@ -14,10 +14,12 @@ import eu.wohlben.qits.ci.control.CiConfigSource.EventTriggerLookup;
 import eu.wohlben.qits.ci.control.CiConfigSource.FileLookup;
 import eu.wohlben.qits.ci.control.CiReleaseRequestListing;
 import eu.wohlben.qits.ci.control.CiRepoRef;
+import eu.wohlben.qits.ci.control.CiScreenshotRecords;
 import eu.wohlben.qits.ci.control.CiStepImagePins;
 import eu.wohlben.qits.ci.control.CiTriggerScope;
 import eu.wohlben.qits.ci.githost.GitHostClients;
 import eu.wohlben.qits.ci.githost.HttpGitConfigSource;
+import eu.wohlben.qits.ci.githost.HttpGitHostChanges;
 import eu.wohlben.qits.ci.githost.HttpGitHostRepoListing;
 import eu.wohlben.qits.ci.githost.IdpGitHostBearer;
 import eu.wohlben.qits.ci.idp.IdpClients;
@@ -68,7 +70,8 @@ import org.jose4j.jwk.RsaJsonWebKey;
  *       githost/HttpGitHostRepoListing}, read only while qits-projects is not configured), and the
  *       content reads of {@code githost/HttpGitConfigSource}: a commit's root tree (is the commit
  *       still held?), the {@code .config/qits} tree (which triggers does a repository declare?) and a
- *       file's blob ({@code release.yml}, a trigger file).
+ *       file's blob ({@code release.yml}, a trigger file); and a commit's changes against another
+ *       ({@code githost/HttpGitHostChanges}), which a screenshot record's read checks.
  *   <li><b>qits-artifacts</b>: a step image's digest, {@code HEAD /v2/<name>/manifests/<tag>}
  *       ({@code registry/HttpImagePins}); a release artifact's presence and newest version ({@code
  *       registry/HttpArtifactPresence}).
@@ -485,6 +488,32 @@ final class PeerContracts {
                             recorded.params().get("rev"),
                             recorded.params().get("path"))
                         .status())));
+
+    // A screenshot record's writer commit against the reader's: did only outputs change? The
+    // recording moves a gitlink, which is never an output.
+    rows.add(
+        new Bound(
+            GITHOST,
+            GoldenInteraction.of(
+                    Trigger.operation("getRunScreenshotRecord"),
+                    "a wrapper repository moving a submodule",
+                    "listCommitChanges")
+                .consumes("files[].path", "files[].oldMode", "files[].newMode", "truncated"),
+            HttpGitHostChanges.class,
+            "between",
+            (url, recorded) -> {
+              var changes =
+                  GitHostClients.changes(url, "machine-token")
+                      .between(
+                          recorded.params().get("repositoryId"),
+                          recorded.params().get("commit"),
+                          recorded.params().get("parent"))
+                      .orElseThrow();
+              assertFalse(changes.truncated());
+              assertEquals(1, changes.files().size());
+              assertEquals("160000", changes.files().get(0).newMode());
+              assertFalse(CiScreenshotRecords.isOutput(changes.files().get(0)), "a gitlink");
+            }));
 
     // --- qits-artifacts -----------------------------------------------------------------------
     Trigger releaseJoin = Trigger.schedule("ReleaseJoin (is a release's artifact in the store?)");

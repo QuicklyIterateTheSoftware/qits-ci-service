@@ -189,6 +189,10 @@ release-request:
   # check needs the CLI gets the same hard fetch as if the step had declared it - in every
   # repository on this recipe, opted in or not.
   #
+  # ONE RENDER PER CHANGE OF SOURCES (qits-3449): the generator first restores a record of a complete
+  # render of the same sources on the same renderer image, if qits-ci holds one, and then renders
+  # nothing; this check's `git status` judges the restored outputs exactly as it judges rendered ones.
+  #
   # `image:` BELOW IS KEPT, NOT RESTORED. It is read only by the qits-ci version that still judges
   # this fold against the old parser; the ci-slot runner that will actually execute it ignores the
   # key entirely (qits-1544).
