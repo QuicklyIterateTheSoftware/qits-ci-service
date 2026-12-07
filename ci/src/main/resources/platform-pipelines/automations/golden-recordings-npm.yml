@@ -51,6 +51,16 @@ script: |
   npm_hosted_origin="https://registry.qits.$qits_domain"
   npm_proxy_origin="https://mirror.qits.$qits_domain"
   npm_hosted_path=/artifacts/npm/npm/
+  # A LOCKFILE INSTALL READS THROUGH THE NODE MIRROR TOO (qits-3294): `npm ci` fetches every
+  # tarball from the lockfile's `resolved` url, which names the platform hosts, not from the
+  # registry. While the runner routed the proxy registry at its node's mirror, npm's
+  # `replace-registry-host=always` fetches each from that registry's host instead (the @qits
+  # scope's too), keeping the lockfile path the mirror answers by. Unrouted, npm's default:
+  # `always` would send @qits tarballs to mirror.qits. The lockfile itself is never rewritten.
+  case "${QITS_NPM_PROXY_URL:-$npm_proxy_origin/}" in
+    "$npm_proxy_origin"/*) npm_replace_host=npmjs ;;
+    *) npm_replace_host=always ;;
+  esac
 
   # A PNPM REPOSITORY INSTALLS AND TESTS WITH PNPM (qits-1914): a root pnpm-lock.yaml and no
   # package-lock.json is one whose `packageManager` is pnpm, and `npm ci` refuses it for want of
@@ -65,6 +75,7 @@ script: |
         _status=0
         env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
             "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+            npm_config_replace_registry_host="$npm_replace_host" \
             pnpm install --frozen-lockfile > /tmp/pnpm-install.log 2>&1 || _status=$?
         cat /tmp/pnpm-install.log
         [ "$_status" = 0 ] && return 0
@@ -84,6 +95,7 @@ script: |
 
   env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
       "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+      npm_config_replace_registry_host="$npm_replace_host" \
       npm ci --no-audit --no-fund
 
   # The unit tests, in update mode: the QA steps' own `npm run --if-present test` (every
