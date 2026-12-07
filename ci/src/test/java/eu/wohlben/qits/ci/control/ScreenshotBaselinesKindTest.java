@@ -59,7 +59,8 @@ public class ScreenshotBaselinesKindTest {
 
   /** The four outputs, as restore and save are given them. */
   private static final String OUTPUTS =
-      "--output-glob **/__screenshots__/** --output-glob **/testing/browser/freezes/**"
+      "--output-glob .baselines/**/__screenshots__/**/*.ref"
+          + " --output-glob .baselines/**/testing/browser/freezes/**/*.ref"
           + " --output-glob **/testing/browser/routes.json --output-glob **/testing/browser/renderer.txt";
 
   @TempDir Path dir;

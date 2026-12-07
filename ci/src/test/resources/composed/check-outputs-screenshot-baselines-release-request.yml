@@ -546,7 +546,7 @@ steps:
         qits_record=1
         qits_record_exit=0
         qits ci screenshot-record restore --script "$0" \
-          --output-glob '**/__screenshots__/**' --output-glob '**/testing/browser/freezes/**' \
+          --output-glob '.baselines/**/__screenshots__/**/*.ref' --output-glob '.baselines/**/testing/browser/freezes/**/*.ref' \
           --output-glob '**/testing/browser/routes.json' --output-glob '**/testing/browser/renderer.txt' \
           || qits_record_exit=$?
         case "$qits_record_exit" in
@@ -609,10 +609,11 @@ steps:
       # Record this render for the next run of the same sources (qits-3449). Only here, after every step
       # above passed under `-e`; `save` also refuses a reference without its rendered file (a test that
       # skipped itself) and a run record with a spec that did not run completely. A record that could not
-      # be saved costs the next run a render, never this run its verdict.
+      # be saved costs the next run a render, never this run its verdict. qits-ci takes records from
+      # this automation only, so QA's check logs its refusal and keeps its verdict.
       if [ -n "$qits_record" ]; then
         qits ci screenshot-record save --script "$0" \
-          --output-glob '**/__screenshots__/**' --output-glob '**/testing/browser/freezes/**' \
+          --output-glob '.baselines/**/__screenshots__/**/*.ref' --output-glob '.baselines/**/testing/browser/freezes/**/*.ref' \
           --output-glob '**/testing/browser/routes.json' --output-glob '**/testing/browser/renderer.txt' \
           --run-record node_modules/.cache/@qits/angular/screenshot-references.json \
           || echo "this render is not recorded (exit $?); the next run of these sources renders again"

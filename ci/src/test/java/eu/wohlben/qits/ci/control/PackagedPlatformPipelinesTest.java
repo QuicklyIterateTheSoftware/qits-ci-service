@@ -320,7 +320,8 @@ public class PackagedPlatformPipelinesTest {
     // And the outputs the screenshot record reads and writes (qits-3449), once for restore, once
     // for save: what the key leaves out, never what is committed.
     String outputs =
-        "--output-glob '**/__screenshots__/**' --output-glob '**/testing/browser/freezes/**'";
+        "--output-glob '.baselines/**/__screenshots__/**/*.ref'"
+            + " --output-glob '.baselines/**/testing/browser/freezes/**/*.ref'";
     assertEquals(1, composed.split(Pattern.quote(includes), -1).length - 1, composed);
     assertEquals(1, composed.split(Pattern.quote(kept), -1).length - 1, composed);
     assertEquals(2, composed.split(Pattern.quote(outputs), -1).length - 1, composed);
