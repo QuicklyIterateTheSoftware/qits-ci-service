@@ -1188,21 +1188,47 @@ steps:
       #
       # A FAILED FETCH COSTS THE COVERAGE AND NEVER THE STEP. One line says so and the verify runs
       # exactly as it did before this block existed; the report hook then finds no exec and reports
-      # no coverage. The mirror refuses an anonymous read, so the bearer is the run's own token, as
+      # no coverage. A jar that does not match its pinned hash is different: the step fails.
+      # The https mirror refuses an anonymous read, so the bearer is the run's own token, as
       # a `set --` argument list like the docs PUT's below: an absent token sends no header rather
       # than an empty one, and the `-H`/`--header` in front of it appears only when there is one.
       # 0.8.14 is the version the qits CLI reads the exec with; the two move together.
       jacoco_version=0.8.14
+      # The agent runs inside every test JVM, so its bytes are checked against this SHA-256 before
+      # it runs (qits-3401). Taken from the https platform mirror and checked against Maven
+      # Central's published .sha1. A new version needs a new hash.
+      jacoco_sha256=3fb76eea65f81bd9415202bab34b6571728841dff1ab8e6bbe81adc2e299face
       jacoco_agent=/tmp/qits-jacoco/org.jacoco.agent-$jacoco_version-runtime.jar
       jacoco_url="$QITS_MAVEN_CENTRAL_URL/org/jacoco/org.jacoco.agent/$jacoco_version/org.jacoco.agent-$jacoco_version-runtime.jar"
+      # The run's bearer goes only to an https host under qits.$QITS_DOMAIN (qits-3401). The node
+      # mirror's plain-http address gets no header: it needs none, and the hop is not encrypted.
       set --
-      if [ -n "${QITS_TOKEN:-}" ]; then
-        set -- "Authorization: Bearer $QITS_TOKEN"
-      fi
+      case "$jacoco_url" in
+        https://*)
+          jacoco_host=${jacoco_url#https://}
+          jacoco_host=${jacoco_host%%/*}
+          jacoco_host=${jacoco_host%:[0-9]*}
+          case "$jacoco_host" in
+            *[!A-Za-z0-9.-]*) ;;
+            *.qits."$qits_domain")
+              if [ -n "${QITS_TOKEN:-}" ]; then
+                set -- "Authorization: Bearer $QITS_TOKEN"
+              fi
+              ;;
+          esac
+          ;;
+      esac
       jacoco_options=""
       mkdir -p /tmp/qits-jacoco .qits-reports/pact-verification
       if curl -fsSL --retry 2 ${1:+-H} "$@" -o "$jacoco_agent" "$jacoco_url" 2>/dev/null \
         || wget -q ${1:+--header} "$@" -O "$jacoco_agent" "$jacoco_url" 2>/dev/null; then
+        jacoco_sum=$(sha256sum "$jacoco_agent" | cut -d' ' -f1)
+        if [ "$jacoco_sum" != "$jacoco_sha256" ]; then
+          rm -f "$jacoco_agent"
+          echo "coverage: the JaCoCo $jacoco_version agent from $jacoco_url has SHA-256 $jacoco_sum, not the pinned $jacoco_sha256; it does not run, and this step fails" >&2
+          exit 1
+        fi
+        echo "coverage: the JaCoCo $jacoco_version agent matches its pinned SHA-256"
         jacoco_options="-javaagent:$jacoco_agent=destfile=$PWD/.qits-reports/jacoco.exec,append=true,includes=eu.wohlben.*,inclnolocationclasses=true,classdumpdir=$PWD/.qits-reports/jacoco-classes"
       else
         echo "coverage: could not fetch the JaCoCo $jacoco_version agent; this verify runs without coverage"

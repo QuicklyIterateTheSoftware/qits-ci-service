@@ -184,6 +184,21 @@ public class CiSlotSettings {
       if [ -n "$QITS_TOKEN" ]; then
         set -- --header "Authorization: Bearer $QITS_TOKEN"
       fi
+      # Whether a URL may carry this run's credential (qits-3401): https, and a host under
+      # qits.$QITS_DOMAIN with no user part and at most a port. The node mirror's plain-http address
+      # is not one: it needs no credential, and nothing encrypts the hop to it.
+      qits_platform_https() {
+        case "$1" in https://*) ;; *) return 1 ;; esac
+        qits_host=${1#https://}
+        qits_host=${qits_host%%/*}
+        qits_host=${qits_host%:[0-9]*}
+        [ -n "$QITS_DOMAIN" ] || return 1
+        case "$qits_host" in
+          *[!A-Za-z0-9.-]*) return 1 ;;
+          *.qits."$QITS_DOMAIN") return 0 ;;
+        esac
+        return 1
+      }
       # The daemon is cached per version on the target's /caches/ci-daemon volume (qits-1809): a
       # version's bytes never change (the daemons store refuses a second PUT of one and serves it
       # immutable), so a target downloads each version once and every later lease copies it. Used
@@ -319,47 +334,42 @@ public class CiSlotSettings {
         # a 401 without it: `qits` (the deploy), `qits-maven-network` (the hosted registry) and
         # `qits-central-proxy` (the mirror's central) — each server id this estate's settings name.
         # A header rather than a <password>, because maven does not authenticate preemptively: a
-        # password would simply never be sent. THE BLOCKER IS RE-DECLARED ON PURPOSE: -gs REPLACES
-        # maven's conf/settings.xml, whose only live element is the maven-default-http-blocker
-        # mirror, and omitting it would silently remove the block on plain-http external
-        # repositories for every maven run in the step. MAVEN_ARGS IS APPENDED TO, NEVER ASSIGNED:
-        # a step image may already set it.
-        (umask 077; printf '<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+        # password would simply never be sent. A header IS sent preemptively, on every request, so
+        # a mirror id gets one only while its address is https under qits.$QITS_DOMAIN, or unset,
+        # where every recipe defaults to that (qits-3401): on a node with the artifacts mirror on,
+        # the runner points both at the node's plain-http address, which needs no credential.
+        # Measured on Maven 3.9.12: a settings file with no server of these ids (every library's)
+        # sent `Authorization: Bearer <token>` on all 456 requests to such an address. THE BLOCKER
+        # IS RE-DECLARED ON PURPOSE: -gs REPLACES maven's conf/settings.xml, whose only live
+        # element is the maven-default-http-blocker mirror, and omitting it would silently remove
+        # the block on plain-http external repositories for every maven run in the step.
+        # MAVEN_ARGS IS APPENDED TO, NEVER ASSIGNED: a step image may already set it.
+        qits_maven_server() {
+          printf '    <server>
+            <id>%s</id>
+            <configuration>
+              <httpHeaders>
+                <property>
+                  <name>Authorization</name>
+                  <value>Bearer %s</value>
+                </property>
+              </httpHeaders>
+            </configuration>
+          </server>
+      ' "$1" "$QITS_TOKEN"
+        }
+        (umask 077; {
+          printf '<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
         <servers>
-          <server>
-            <id>qits</id>
-            <configuration>
-              <httpHeaders>
-                <property>
-                  <name>Authorization</name>
-                  <value>Bearer %s</value>
-                </property>
-              </httpHeaders>
-            </configuration>
-          </server>
-          <server>
-            <id>qits-maven-network</id>
-            <configuration>
-              <httpHeaders>
-                <property>
-                  <name>Authorization</name>
-                  <value>Bearer %s</value>
-                </property>
-              </httpHeaders>
-            </configuration>
-          </server>
-          <server>
-            <id>qits-central-proxy</id>
-            <configuration>
-              <httpHeaders>
-                <property>
-                  <name>Authorization</name>
-                  <value>Bearer %s</value>
-                </property>
-              </httpHeaders>
-            </configuration>
-          </server>
-        </servers>
+      '
+          qits_maven_server qits
+          if [ -z "$QITS_MAVEN_REPOSITORY_URL" ] || qits_platform_https "$QITS_MAVEN_REPOSITORY_URL"; then
+            qits_maven_server qits-maven-network
+          fi
+          if [ -z "$QITS_MAVEN_CENTRAL_URL" ] || qits_platform_https "$QITS_MAVEN_CENTRAL_URL"; then
+            qits_maven_server qits-central-proxy
+          fi
+          printf '  </servers>
         <mirrors>
           <mirror>
             <id>maven-default-http-blocker</id>
@@ -370,7 +380,8 @@ public class CiSlotSettings {
           </mirror>
         </mirrors>
       </settings>
-      ' "$QITS_TOKEN" "$QITS_TOKEN" "$QITS_TOKEN" > /tmp/qits-deploy-settings.xml)
+      '
+        } > /tmp/qits-deploy-settings.xml)
         MAVEN_ARGS="${MAVEN_ARGS:+$MAVEN_ARGS }-gs /tmp/qits-deploy-settings.xml"
         export MAVEN_ARGS
         # And npm's: one _authToken per npm HOST, APPENDED so an image's own ~/.npmrc survives. The
@@ -449,6 +460,17 @@ public class CiSlotSettings {
         npm_config_store_dir=/caches/pnpm/store
         export npm_config_cache npm_config_store_dir
       fi
+      # The pair a repository's own `.qits-maven-settings.xml` reads (`CiSlotSpecs` sets it to the
+      # run's subject and token) is emptied while either Maven address is not https on the platform
+      # (qits-3401). Measured on Maven 3.9.12: it is sent as Basic to such an address after a 401,
+      # which anything on the plain-http hop can answer. The runner routes both addresses together.
+      for qits_maven_url in "$QITS_MAVEN_REPOSITORY_URL" "$QITS_MAVEN_CENTRAL_URL"; do
+        if [ -n "$qits_maven_url" ] && ! qits_platform_https "$qits_maven_url"; then
+          QITS_MAVEN_AUTH_USR=
+          QITS_MAVEN_AUTH_PSW=
+          export QITS_MAVEN_AUTH_USR QITS_MAVEN_AUTH_PSW
+        fi
+      done
       exec /tmp/qits-ci-daemon
       """;
 

@@ -96,6 +96,8 @@ public class CiDaemonBootstrapTokenTest {
                       + work.resolve("inherited-npm-cache")
                       + " || true\nprintenv npm_config_store_dir > "
                       + work.resolve("inherited-pnpm-store")
+                      + " || true\nprintf '%s:%s' \"$QITS_MAVEN_AUTH_USR\" \"$QITS_MAVEN_AUTH_PSW\" > "
+                      + work.resolve("inherited-maven-auth")
                       + " || true\nexit 0\n")
                   .getBytes(StandardCharsets.UTF_8);
           exchange.sendResponseHeaders(200, body.length);
@@ -167,6 +169,10 @@ public class CiDaemonBootstrapTokenTest {
     }
     assertEquals(List.of("qits", "qits-maven-network", "qits-central-proxy"), ids);
     assertEquals(1, settings.getElementsByTagName("mirror").getLength(), "the blocker, re-declared");
+    // The pair a repository's own settings read is the run's, for the https platform addresses.
+    assertEquals(
+        SlotFixtures.SUBJECT + ":" + TOKEN,
+        Files.readString(work.resolve("inherited-maven-auth")));
     assertEquals(
         "-gs " + path(SETTINGS_PATH) + " " + CiSlotSettings.MAVEN_RETRY_ARGS + "\n",
         Files.readString(work.resolve("inherited-maven-args")));
@@ -418,6 +424,83 @@ public class CiDaemonBootstrapTokenTest {
     assertEquals(
         "username=oauth2\npassword=" + TOKEN + "\n\n",
         gitCredential(composed, "https", "githost.qits.example.org"));
+  }
+
+  /**
+   * qits-3401: on a node with the artifacts mirror on, the runner points both Maven addresses at
+   * the node's plain-http mirror, which needs no credential. Neither mirror id gets the bearer in
+   * {@code -gs}, and the pair a repository's own settings read is empty; the deploy id keeps its
+   * bearer, because the deploy goes to the https registry. Measured on Maven 3.9.12: a header in
+   * settings is sent on every request, and the pair as Basic after a 401.
+   */
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  public void aRoutedLeaseGivesMavenNoCredentialForTheNodeMirror() throws Exception {
+    assumeShell();
+    Map<String, String> composed = new java.util.LinkedHashMap<>(composedEnv());
+    composed.put(
+        "QITS_MAVEN_REPOSITORY_URL",
+        "http://172.18.0.1:47380/artifacts/registry/artifacts/maven/maven");
+    composed.put(
+        "QITS_MAVEN_CENTRAL_URL", "http://172.18.0.1:47380/artifacts/mirror/mirror/maven/central");
+
+    Result result = runBootstrap(composed);
+
+    assertEquals(0, result.exitCode, result.diagnosis());
+    assertEquals(List.of("qits"), bearerServerIds());
+    assertEquals(":", Files.readString(work.resolve("inherited-maven-auth")));
+  }
+
+  /**
+   * qits-3401: an https address is not enough. The host must be under {@code qits.$QITS_DOMAIN},
+   * with no user part, and a name that only starts like a platform host is not one.
+   */
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  public void onlyAnHttpsHostUnderThePlatformDomainGetsTheMavenCredential() throws Exception {
+    assumeShell();
+    for (String elsewhere :
+        List.of(
+            "https://maven.example.com/maven2",
+            "https://registry.qits.example.org.evil.example.com/artifacts/maven/maven",
+            "https://registry.qits.example.org@evil.example.com/artifacts/maven/maven",
+            "https://evil.example.com/registry.qits.example.org/maven",
+            "http://registry.qits.example.org/artifacts/maven/maven")) {
+      Map<String, String> composed = new java.util.LinkedHashMap<>(composedEnv());
+      composed.put("QITS_MAVEN_CENTRAL_URL", elsewhere);
+
+      Result result = runBootstrap(composed);
+
+      assertEquals(0, result.exitCode, result.diagnosis());
+      assertEquals(List.of("qits", "qits-maven-network"), bearerServerIds(), elsewhere);
+      assertEquals(
+          ":", Files.readString(work.resolve("inherited-maven-auth")), elsewhere);
+    }
+    Map<String, String> composed = new java.util.LinkedHashMap<>(composedEnv());
+    composed.put("QITS_MAVEN_CENTRAL_URL", "https://mirror.qits.example.org:443/mirror/maven/central");
+    assertEquals(0, runBootstrap(composed).exitCode);
+    assertEquals(List.of("qits", "qits-maven-network", "qits-central-proxy"), bearerServerIds());
+    assertEquals(
+        SlotFixtures.SUBJECT + ":" + TOKEN, Files.readString(work.resolve("inherited-maven-auth")));
+  }
+
+  /** The server ids {@code -gs} gives the run's bearer, in file order. */
+  private List<String> bearerServerIds() throws Exception {
+    DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+    factory.setNamespaceAware(true);
+    Document settings =
+        factory
+            .newDocumentBuilder()
+            .parse(new ByteArrayInputStream(Files.readAllBytes(path(SETTINGS_PATH))));
+    NodeList servers = settings.getElementsByTagName("server");
+    List<String> ids = new ArrayList<>();
+    for (int i = 0; i < servers.getLength(); i++) {
+      Element server = (Element) servers.item(i);
+      assertEquals(
+          "Bearer " + TOKEN, server.getElementsByTagName("value").item(0).getTextContent());
+      ids.add(server.getElementsByTagName("id").item(0).getTextContent());
+    }
+    return ids;
   }
 
   /**

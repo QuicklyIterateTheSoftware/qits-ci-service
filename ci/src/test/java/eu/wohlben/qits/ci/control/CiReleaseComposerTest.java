@@ -2031,7 +2031,7 @@ public class CiReleaseComposerTest {
     int push = document.indexOf("--output \"type=image,name=$ref,push=true\"");
     // No `-t pnpm` between the pin and the flags: an -app's lockfile is package-lock.json.
     int generate =
-        document.indexOf("@cyclonedx/cdxgen@11.2.7 --spec-version 1.6 -o .sbom/sbom.json .");
+        document.indexOf("cdxgen --spec-version 1.6 -o .sbom/sbom.json .");
     int submit = document.indexOf("if [ -f '.sbom/sbom.json' ]; then");
     int check = document.indexOf("qits artifacts publish exists sbom 'docker/qits/qits-landing'");
     assertTrue(push > 0 && generate > push && submit > generate && check > submit, document);
@@ -2068,7 +2068,7 @@ public class CiReleaseComposerTest {
     assertTrue(at >= 0, document);
     assertEquals(at, document.lastIndexOf(publish), "published once");
     int push = document.indexOf("--output \"type=image,name=$ref,push=true\"");
-    int sbom = document.indexOf("@cyclonedx/cdxgen@11.2.7");
+    int sbom = document.indexOf("cdxgen --spec-version 1.6 -o .sbom/sbom.json .");
     int export = document.indexOf("--output type=local,dest=.qits-sourcemaps");
     int built = document.indexOf("bash -eu /tmp/qits-slot.sh");
     int guard = document.indexOf("[ -d '.qits-sourcemaps' ] || {");

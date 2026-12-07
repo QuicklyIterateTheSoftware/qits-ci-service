@@ -272,6 +272,56 @@ public class PackagedReleaseArchetypesTest {
    * </ol>
    */
   /**
+   * qits-3402: an npm tool a step runs without a lockfile — cdxgen, the coverage provider — comes
+   * from the platform's https registries, never from {@code $QITS_NPM_*} (on a node with the
+   * artifacts mirror on, the node mirror's plain-http address), and cdxgen runs only from a tarball
+   * checked against the integrity pinned in the recipe.
+   */
+  @Test
+  public void npmToolsWithoutALockfileComeOverHttpsAndCdxgenIsPinned() throws Exception {
+    int execs = 0;
+    int providers = 0;
+    for (String name : names()) {
+      String recipe = packaged(name);
+      for (CiPipeline slot :
+          Stream.of(recipe(name).releaseRequest(), recipe(name).release())
+              .filter(s -> s != null)
+              .toList()) {
+        for (CiStepDecl step : slot.steps()) {
+          for (String command : commands(step.script())) {
+            boolean exec = command.contains("npm exec");
+            boolean provider = command.startsWith("install_coverage_provider ");
+            boolean pack = command.contains("npm pack");
+            if (!(exec || provider || pack)) {
+              continue;
+            }
+            execs += exec ? 1 : 0;
+            providers += provider ? 1 : 0;
+            assertFalse(
+                command.contains("QITS_NPM_") || command.contains("npm_read_"),
+                name + " resolves an npm tool through the routed address: " + command);
+            if (exec) {
+              assertTrue(
+                  command.contains("--registry \"$cdxgen_registry\" --package \"$cdxgen_tarball\""),
+                  name + " runs an npm tool that is not the checked tarball: " + command);
+            }
+          }
+        }
+      }
+      if (recipe.contains("npm exec")) {
+        assertTrue(
+            recipe.contains("\n      cdxgen_integrity=sha512-")
+                && recipe.contains("[ \"$cdxgen_sum\" != \"$cdxgen_integrity\" ]")
+                && recipe.contains("cdxgen_registry=\"https://mirror.qits.$qits_domain/npm/npmjs/\"")
+                    != recipe.contains("cdxgen_registry=\"$npm_proxy_url\""),
+            name + " runs cdxgen without its pinned integrity or off the https registry");
+      }
+    }
+    assertEquals(2, execs, "cdxgen runs in npm-library and app");
+    assertEquals(3, providers, "the coverage provider is installed in spa-frontend, npm-library, app");
+  }
+
+  /**
    * qits-1171: a @QuarkusTest's classes have no code source location, so the agent records them
    * only with {@code inclnolocationclasses}, and the CLI reads the classes Quarkus rewrote as it
    * loaded them only from the agent's class dump. Without either, they count as never run.
