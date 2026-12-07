@@ -19,11 +19,10 @@ import org.junit.jupiter.api.io.TempDir;
  * under {@code bash -eu} — as both the automation and QA's output check run it — in a scratch
  * repository with stand-in {@code npm} and {@code qits} on {@code PATH} that record their calls in
  * one log. What it holds: a repository without {@code .baselines/} never calls the CLI; one with it
- * pulls every referenced file after {@code npm ci} and before the render — so a reference the run
- * does not re-render keeps its file and survives the push (qits-2107) — and pushes with exactly the
- * two baseline globs after the render and the prune; and a failing pull or push fails the script
- * with the CLI's own code, which is what makes it a failed run or a failed QA check rather than a
- * stale one.
+ * downloads nothing (qits-3418) and pushes with exactly the two baseline globs after the render and
+ * the prune, keeping the reference of a screenshot the run did not render (qits-2107); and a failing
+ * push fails the script with the CLI's own code, which is what makes it a failed run or a failed QA
+ * check rather than a stale one.
  */
 public class ScreenshotBaselinesKindTest {
 
@@ -41,11 +40,9 @@ public class ScreenshotBaselinesKindTest {
       exit 0
       """;
 
-  private static final String PULL = "qits artifacts baselines pull";
-
   private static final String PUSH =
       "qits artifacts baselines push --include **/__screenshots__/** --include"
-          + " **/testing/browser/freezes/**";
+          + " **/testing/browser/freezes/** --keep-missing **/__screenshots__/**";
 
   @TempDir Path dir;
 
@@ -82,14 +79,13 @@ public class ScreenshotBaselinesKindTest {
   }
 
   @Test
-  public void anOptedInRepositoryPullsBeforeTheRenderAndPushesAfterThePrune() throws Exception {
+  public void anOptedInRepositoryDownloadsNothingAndPushesAfterThePrune() throws Exception {
     Files.createDirectories(repo.resolve(".baselines"));
     Result run = run(Map.of());
     assertEquals(0, run.exit, run.output);
     assertEquals(
         List.of(
             "npm ci --no-audit --no-fund",
-            PULL,
             "npm run test:browser",
             "npm run --if-present screenshots:prune",
             PUSH),
@@ -102,14 +98,6 @@ public class ScreenshotBaselinesKindTest {
     Result run = run(Map.of("QITS_FAIL", "push"));
     assertEquals(7, run.exit, "the CLI's own code: " + run.output);
     assertTrue(Files.readAllLines(log).contains(PUSH), run.output);
-  }
-
-  @Test
-  public void aFailedPullFailsTheScriptBeforeAnythingIsRendered() throws Exception {
-    Files.createDirectories(repo.resolve(".baselines"));
-    Result run = run(Map.of("QITS_FAIL", "pull"));
-    assertEquals(7, run.exit, "the CLI's own code: " + run.output);
-    assertEquals(List.of("npm ci --no-audit --no-fund", PULL), Files.readAllLines(log));
   }
 
   @Test

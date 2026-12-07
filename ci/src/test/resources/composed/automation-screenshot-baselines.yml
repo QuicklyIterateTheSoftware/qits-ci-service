@@ -242,16 +242,6 @@ steps:
           npm_config_replace_registry_host="$npm_replace_host" \
           npm ci --no-audit --no-fund
 
-      # A repository that keeps its baselines in the blob store (qits-3013) - `.baselines/` at its root
-      # says so - has none of the files in its checkout, so every referenced one is downloaded first:
-      # the tree then holds what a checkout of committed files held. That is what keeps a reference the
-      # run does not re-render (a test that skipped itself, qits-2107): without this pull, the push below
-      # would delete the reference of every baseline this run did not render. No --include: everything
-      # referenced. Under `-e`: a missing or mismatched blob fails the run (and QA's check).
-      if [ -d .baselines ]; then
-        qits artifacts baselines pull
-      fi
-
       # Writes every reference that is missing or differs. A spec that fails for any
       # other reason fails the run, and nothing is committed.
       UPDATE_SNAPSHOT=all npm run test:browser
@@ -261,15 +251,19 @@ steps:
       # the script keeps its orphans.
       npm run --if-present screenshots:prune
 
-      # The opted-in repository's other half (qits-3013): upload what the run rendered and refresh the
-      # references under `.baselines/`, which are what the postlude then commits. A reference is deleted
-      # only when its file is gone, and after the pull above that means the prune deleted it - the same
-      # rule as for committed files. Here, before the postlude, so nothing is pushed that names a blob
-      # the store lacks. Without the directory nothing is pulled or uploaded and the files themselves are
+      # A repository that keeps its baselines in the blob store (qits-3013) - `.baselines/` at its root
+      # says so: upload what the run rendered differently from its reference and refresh those
+      # references under `.baselines/`, which are what the postlude then commits. Nothing was downloaded
+      # before the render (qits-3418), so a screenshot this run did not render is not on disk: its
+      # reference stays (`--keep-missing`, a test that skipped itself, qits-2107), and only the prune
+      # above deletes a screenshot's reference. A freeze's reference is deleted when its file is gone: a
+      # passing run writes every freeze. Here, before the postlude, so nothing is pushed that names a
+      # blob the store lacks. Without the directory nothing is uploaded and the files themselves are
       # committed, as always. Under `-e`: a failed upload fails the run (and QA's check).
       if [ -d .baselines ]; then
         qits artifacts baselines push \
-          --include '**/__screenshots__/**' --include '**/testing/browser/freezes/**'
+          --include '**/__screenshots__/**' --include '**/testing/browser/freezes/**' \
+          --keep-missing '**/__screenshots__/**'
       fi
       QITS_AUTOMATION_EOF
       if command -v bash > /dev/null 2>&1; then

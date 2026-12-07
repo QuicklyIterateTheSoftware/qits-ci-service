@@ -182,9 +182,9 @@ release-request:
   # the one repository on this recipe, has it).
   #
   # BASELINES IN THE BLOB STORE (qits-3013). For a repository with `.baselines/` at its root the
-  # generator pulls the referenced files before the render and ends with `qits artifacts baselines
-  # push`, so the check uploads what it rendered and compares the tracked references under
-  # `.baselines/` instead of the (gitignored) files. The CLI
+  # generator renders from the references alone, downloading nothing (qits-3418), and ends with
+  # `qits artifacts baselines push`, so the check uploads only what it rendered differently and
+  # compares the tracked references under `.baselines/` instead of the (gitignored) files. The CLI
   # it calls needs no `qits-cli: true` here: the kind file declares it, and a QA step whose output
   # check needs the CLI gets the same hard fetch as if the step had declared it - in every
   # repository on this recipe, opted in or not.

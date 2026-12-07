@@ -207,7 +207,8 @@ public class CiAutomationComposerTest {
     // replace-registry-host while those urls name the node mirror). And once
     // more with qits-3013, when the kind itself took `qits-cli: true` (the CLI fetch in the
     // prelude) and the guarded `qits artifacts baselines` pull and push for a repository with
-    // `.baselines/`: the golden is now the composition WITH the key, held byte for byte.
+    // `.baselines/`: the golden is now the composition WITH the key, held byte for byte. qits-3418
+    // dropped the pull and gave the push `--keep-missing`.
     String path = "ci/src/main/resources/platform-pipelines/automations/screenshot-baselines.yml";
     String kindFile = Files.readString(Path.of("..").resolve(path));
     try (var in =
