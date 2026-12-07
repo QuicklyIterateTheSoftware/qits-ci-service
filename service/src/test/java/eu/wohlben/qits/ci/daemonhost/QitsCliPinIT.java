@@ -336,7 +336,7 @@ public class QitsCliPinIT {
           HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofMinutes(5)).GET();
       // On an EDGE runner this reaches the registry through the public edge, which refuses an
       // anonymous read; QITS_TOKEN is the step's own job token, and unset on the internal plane.
-      QitsTokenAuth.addIfPresent(request);
+      QitsTokenAuth.addIfPresent(request, URI.create(url));
       HttpResponse<byte[]> answer =
           client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
       if (answer.statusCode() != 200) {

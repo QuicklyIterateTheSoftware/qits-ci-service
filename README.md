@@ -736,6 +736,19 @@ before. A Go image build gets the value through its `GOPROXY` build arg. Go fall
 entry only on 404 or 410, so a node mirror that fails mid-run fails that run's misses (502), as for
 Maven and npm; the next lease is routed only after the runner reaches the mirror again.
 
+**No credential goes to the node mirror from Maven or curl either** (qits-3401). A credential goes
+only to an https host under `qits.$QITS_DOMAIN`. Measured on Maven 3.9.12 against a stand-in that
+records headers: the `-gs` settings' `httpHeaders` are sent on every request (a library's own
+settings declare no server, so all of its requests carried the bearer), and the
+`QITS_MAVEN_AUTH_USR/PSW` pair of a repository's own settings is sent as Basic after a 401. So the
+bootstrap gives `qits-maven-network`/`qits-central-proxy` the bearer only while their address is
+https on the platform (or unset), and empties the pair while either Maven address is not. The
+JaCoCo agent fetch in the three Maven QA recipes sends its bearer by the same rule, and the jar
+must match the SHA-256 pinned beside its version, or the step fails. The pin ITs' downloads follow
+the same rule (`QitsTokenAuth`). A Java image build reads the https addresses its Dockerfile names;
+a Dockerfile that reads the routed `QITS_MAVEN_*` build args must empty its credential for a
+non-platform address itself.
+
 **The `~/.npmrc` form only works for a repository that commits no `.npmrc` of its own.** npm and
 pnpm rank a project `.npmrc` above the user one, so in a repo that commits registry routing (a
 frontend pointing developers at the host-published port), the preamble above is written and then

@@ -409,7 +409,7 @@ public class CiDaemonPinIT {
           HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofMinutes(5)).GET();
       // In a CI step this reaches the registry through the public edge, which refuses an anonymous
       // read; QITS_TOKEN is the step's own run token, and unset where this suite runs outside one.
-      QitsTokenAuth.addIfPresent(request);
+      QitsTokenAuth.addIfPresent(request, URI.create(url));
       HttpResponse<InputStream> answer =
           client.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
       if (answer.statusCode() != 200) {
