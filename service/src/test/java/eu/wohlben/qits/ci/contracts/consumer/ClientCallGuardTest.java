@@ -127,7 +127,7 @@ class ClientCallGuardTest {
         Boolean.parseBoolean(shipped.getProperty("quarkus.oidc.discovery-enabled", "true"));
     Set<String> framework =
         PeerContracts.ROWS.stream()
-            .filter(PeerContracts.Bound::isFramework)
+            .filter(row -> row.isFramework() && !row.isGate())
             .peek(row -> assertEquals(PeerContracts.IDP, row.provider(), row.row().description()))
             .map(row -> row.row().operationId())
             .collect(Collectors.toCollection(TreeSet::new));
