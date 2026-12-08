@@ -440,7 +440,9 @@ public final class CiReleaseComposer {
    * {@code ci-daemon} cache volume, which the bootstrap already caches the ci daemon in ({@code
    * CiSlotSettings.BOOTSTRAP}, qits-1809) — the same mount, so no runner change, and file names of
    * its own ({@code qits-cli-<version>}) that the daemon's prune never matches, nor this one the
-   * daemon's.
+   * daemon's. Every lease on the target can write it, so nothing read from it runs before its copy
+   * matches the platform's digest, {@code $QITS_ARTIFACTS_CLI_SHA256} (qits-3425; see {@link
+   * #cliDownload}).
    *
    * <p>Public for the tests that execute a composed fetch ({@code QitsCliPinIT} among them): each
    * moves exactly this text to a scratch path, because a QA step running them may have the real
@@ -1520,7 +1522,8 @@ public final class CiReleaseComposer {
    * The qits CLI download, one text for all three of its callers ({@link CliFetch}).
    *
    * <p>In every mode the download itself is {@link #cliDownload}'s (qits-2101): a per-version cache
-   * in {@value #CLI_CACHE_DIR} that a hit is copied from, and otherwise up to {@value
+   * in {@value #CLI_CACHE_DIR} that a hit is copied from once the copy matches the platform's digest
+   * (qits-3425), and otherwise up to {@value
    * #CLI_FETCH_ATTEMPTS} attempts {@value #CLI_FETCH_RETRY_SECONDS} seconds apart over curl, then
    * wget, then the refusal naming the image. Only after the last attempt does a mode print its
    * failure line and exit, as described below.
@@ -1693,15 +1696,17 @@ public final class CiReleaseComposer {
    * and every cache command that may fail is guarded.
    *
    * <p><b>The binary is cached per version</b> in {@value #CLI_CACHE_DIR}, the target's {@code
-   * ci-daemon} volume, as {@code qits-cli-<version>} — only when that is a writable directory and the
-   * version passes the bootstrap's character check. A version's bytes never change (the daemons
-   * store serves it immutable), so a hit is {@code touch}ed, copied to {@code <dir>/qits} and logged
-   * {@code qits-ci: using cached qits CLI <package> <version>}, and nothing is downloaded. A miss
-   * downloads into a {@code mktemp} part file beside the cache name and renames it into place only
-   * after the fetcher succeeded, so neither a partial download nor a concurrent step's half-written
-   * one is ever read under that name; a failed attempt removes its part file and the later attempts
-   * go straight to {@code <dir>/qits}. Files unused for 14 days are pruned — {@code qits-cli-*} only,
-   * never the daemon's. Every failure of the cache falls back silently to the uncached fetch.
+   * ci-daemon} volume, as {@code qits-cli-<version>} — only when that is a writable directory, the
+   * version passes the bootstrap's character check, and, because every lease on the target can write
+   * that volume, the step carries the platform's digest of the version, {@code
+   * $QITS_ARTIFACTS_CLI_SHA256} (64 lowercase hex), and has {@code sha256sum} (qits-3425). Nothing
+   * from the volume runs unchecked: a cached file is copied to {@code <dir>/qits} first and that
+   * private copy is hashed; a match is {@code touch}ed and logged {@code qits-ci: using cached qits
+   * CLI <package> <version>}, a mismatch is logged, removed from both places and fetched again. A
+   * download always goes straight to {@code <dir>/qits} and is checked against the digest whenever
+   * there is one, cache or not; a mismatch is removed and is the mode's failed download. Only a
+   * checked copy fills the cache, through a {@code mktemp} part file renamed into place, best
+   * effort. Files unused for 14 days are pruned — {@code qits-cli-*} only, never the daemon's.
    */
   private static void cliDownload(
       StringBuilder out,
@@ -1718,53 +1723,66 @@ public final class CiReleaseComposer {
     String pkg = "$QITS_ARTIFACTS_CLI_PACKAGE $QITS_ARTIFACTS_CLI_VERSION";
     List<String> lines =
         List.of(
+            // The cache is used only with the platform's digest of this version and a sha256sum
+            // to check it with (qits-3425): every lease on the target can write the volume.
+            "qits_cli_sha=",
+            "case \"${QITS_ARTIFACTS_CLI_SHA256:-}\" in",
+            "  *[!0123456789abcdef]*) ;;",
+            "  " + "?".repeat(64) + ")",
+            "    if command -v sha256sum > /dev/null 2>&1; then",
+            "      qits_cli_sha=$QITS_ARTIFACTS_CLI_SHA256",
+            "    fi",
+            "    ;;",
+            "esac",
             "qits_cli_cache=",
-            "qits_cli_part=",
-            "qits_cli_out=" + target,
+            "qits_cli_fetch=1",
             "if [ -d " + CLI_CACHE_DIR + " ] && [ -w " + CLI_CACHE_DIR + " ]; then",
-            "  case \"$QITS_ARTIFACTS_CLI_VERSION\" in",
-            "    .*|*[!A-Za-z0-9._-]*) ;;",
-            "    *) qits_cli_cache=\"" + CLI_CACHE_DIR + "/qits-cli-$QITS_ARTIFACTS_CLI_VERSION\" ;;",
-            "  esac",
+            "  if [ -n \"$qits_cli_sha\" ]; then",
+            "    case \"$QITS_ARTIFACTS_CLI_VERSION\" in",
+            "      .*|*[!A-Za-z0-9._-]*) ;;",
+            "      *) qits_cli_cache=\"" + CLI_CACHE_DIR + "/qits-cli-$QITS_ARTIFACTS_CLI_VERSION\" ;;",
+            "    esac",
+            "  fi",
             "  find "
                 + CLI_CACHE_DIR
                 + " -maxdepth 1 -name 'qits-cli-*' -mtime +14 -delete 2>/dev/null || true",
             "fi",
+            // Copied out first, then the private copy is hashed: the file on the volume may be
+            // swapped at any moment, the copy may not.
             "if [ -n \"$qits_cli_cache\" ] && [ -s \"$qits_cli_cache\" ]; then",
-            "  touch \"$qits_cli_cache\" 2>/dev/null || true",
             "  if cp \"$qits_cli_cache\" " + target + " 2>/dev/null; then",
-            "    echo \"qits-ci: using cached qits CLI " + pkg + "\" >&2",
-            "    qits_cli_out=",
-            "  fi",
-            "fi",
-            "if [ -n \"$qits_cli_out\" ] && [ -n \"$qits_cli_cache\" ]; then",
-            "  qits_cli_part=$(mktemp \"$qits_cli_cache.part.XXXXXX\" 2>/dev/null) || qits_cli_part=",
-            "  if [ -n \"$qits_cli_part\" ]; then",
-            "    qits_cli_out=$qits_cli_part",
+            "    qits_cli_got=$(sha256sum < " + target + " 2>/dev/null) || qits_cli_got=",
+            "    if [ \"${qits_cli_got%% *}\" = \"$qits_cli_sha\" ]; then",
+            "      touch \"$qits_cli_cache\" 2>/dev/null || true",
+            "      echo \"qits-ci: using cached qits CLI " + pkg + "\" >&2",
+            "      qits_cli_fetch=",
+            "    else",
+            "      echo \"qits-ci: cached qits CLI "
+                + pkg
+                + " does not match its digest, fetching again\" >&2",
+            "      rm -f \"$qits_cli_cache\" 2>/dev/null || true",
+            "      rm -f " + target + " 2>/dev/null || true",
+            "    fi",
             "  fi",
             "fi",
             "qits_cli_attempt=1",
-            "while [ -n \"$qits_cli_out\" ]; do",
+            "while [ -n \"$qits_cli_fetch\" ]; do",
             "  if command -v curl > /dev/null 2>&1; then",
             "    if curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30"
                 + header
-                + " -o \"$qits_cli_out\""
+                + " -o "
+                + target
                 + cliUrl
                 + "; then",
             "      break",
             "    fi",
             "  elif command -v wget > /dev/null 2>&1; then",
-            "    if wget -q -T 20" + header + " -O \"$qits_cli_out\"" + cliUrl + "; then",
+            "    if wget -q -T 20" + header + " -O " + target + cliUrl + "; then",
             "      break",
             "    fi",
             "  else",
             "    echo " + noFetcher + " >&2",
             "    exit 1",
-            "  fi",
-            "  if [ -n \"$qits_cli_part\" ]; then",
-            "    rm -f \"$qits_cli_part\" 2>/dev/null || true",
-            "    qits_cli_part=",
-            "    qits_cli_out=" + target,
             "  fi",
             "  if [ \"$qits_cli_attempt\" -ge " + CLI_FETCH_ATTEMPTS + " ]; then",
             "    echo \"" + failureLine + "\" >&2",
@@ -1775,22 +1793,30 @@ public final class CiReleaseComposer {
             "  qits_cli_attempt=$((qits_cli_attempt + 1))",
             "  sleep " + CLI_FETCH_RETRY_SECONDS,
             "done",
-            // The download succeeded into the part file: renamed into the cache name, then copied
-            // out. A rename that fails leaves the part file to copy from and then removes it.
-            "if [ -n \"$qits_cli_part\" ]; then",
-            "  if mv -f \"$qits_cli_part\" \"$qits_cli_cache\" 2>/dev/null; then",
-            "    qits_cli_part=$qits_cli_cache",
-            "  fi",
-            "  qits_cli_copied=",
-            "  if cp \"$qits_cli_part\" " + target + " 2>/dev/null; then",
-            "    qits_cli_copied=1",
-            "  fi",
-            "  if [ \"$qits_cli_part\" != \"$qits_cli_cache\" ]; then",
-            "    rm -f \"$qits_cli_part\" 2>/dev/null || true",
-            "  fi",
-            "  if [ -z \"$qits_cli_copied\" ]; then",
+            // The download is checked whenever there is a digest, and a mismatch is the mode's
+            // failed download. Only a checked copy fills the cache, through a part file renamed
+            // into place, best effort.
+            "if [ -n \"$qits_cli_fetch\" ] && [ -n \"$qits_cli_sha\" ]; then",
+            "  qits_cli_got=$(sha256sum < " + target + " 2>/dev/null) || qits_cli_got=",
+            "  qits_cli_got=${qits_cli_got%% *}",
+            "  if [ \"$qits_cli_got\" != \"$qits_cli_sha\" ]; then",
+            "    rm -f " + target + " 2>/dev/null || true",
+            "    echo \"qits-ci: the fetched qits CLI "
+                + pkg
+                + " has SHA-256 $qits_cli_got, not $qits_cli_sha\" >&2",
             "    echo \"" + failureLine + "\" >&2",
             "    exit 1",
+            "  fi",
+            "  if [ -n \"$qits_cli_cache\" ]; then",
+            "    qits_cli_part=$(mktemp \"$qits_cli_cache.part.XXXXXX\" 2>/dev/null) || qits_cli_part=",
+            "    if [ -n \"$qits_cli_part\" ]; then",
+            "      if ! cp "
+                + target
+                + " \"$qits_cli_part\" 2>/dev/null"
+                + " || ! mv -f \"$qits_cli_part\" \"$qits_cli_cache\" 2>/dev/null; then",
+            "        rm -f \"$qits_cli_part\" 2>/dev/null || true",
+            "      fi",
+            "    fi",
             "  fi",
             "fi");
     for (String line : lines) {

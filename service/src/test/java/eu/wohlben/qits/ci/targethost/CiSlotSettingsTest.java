@@ -51,7 +51,9 @@ class CiSlotSettingsTest {
   /**
    * qits-1809: the daemon is cached per version on the target's volume, written through a part file
    * renamed into place, and still run from {@code /tmp} — never from the shared volume, where
-   * another lease may replace or prune it.
+   * another lease may replace or prune it. qits-3425: every lease can write that volume, so the cache
+   * needs the lease's digest, a cached file is copied out BEFORE its copy is hashed, and a download
+   * goes straight to {@code /tmp} and fills the cache only from there.
    */
   @Test
   void theDaemonIsCachedPerVersionButAlwaysRunFromTmp() {
@@ -66,6 +68,17 @@ class CiSlotSettingsTest {
         bootstrap);
     assertTrue(bootstrap.contains("mktemp \"$daemon_cache.part.XXXXXX\""), bootstrap);
     assertTrue(bootstrap.contains("mv -f \"$daemon_part\" \"$daemon_cache\""), bootstrap);
+    assertTrue(bootstrap.contains("cp /tmp/qits-ci-daemon \"$daemon_part\""), bootstrap);
+    assertTrue(bootstrap.contains("case \"$QITS_CI_DAEMON_SHA256\" in"), bootstrap);
+    assertTrue(bootstrap.contains("command -v sha256sum"), bootstrap);
+    int copiedOut = bootstrap.indexOf("cp \"$daemon_cache\" /tmp/qits-ci-daemon");
+    assertTrue(copiedOut > 0, bootstrap);
+    assertTrue(
+        copiedOut < bootstrap.indexOf("sha256sum < /tmp/qits-ci-daemon"),
+        "the private copy is what is hashed, never the file on the volume");
+    assertFalse(bootstrap.contains("sha256sum < \"$daemon_cache\""), bootstrap);
+    assertTrue(bootstrap.contains("-O /tmp/qits-ci-daemon \"$QITS_CI_DAEMON_BINARY_URL\""), bootstrap);
+    assertTrue(bootstrap.contains("-o /tmp/qits-ci-daemon \"$QITS_CI_DAEMON_BINARY_URL\""), bootstrap);
     assertTrue(
         bootstrap.contains(
             "find /caches/ci-daemon -maxdepth 1 -name 'qits-ci-daemon-*' -mtime +14 -delete"

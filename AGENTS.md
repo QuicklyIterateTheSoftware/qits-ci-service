@@ -220,7 +220,13 @@ Every lease can write that volume, so a file name is no proof (qits-3425): each 
 at exactly the versions it is sent, which `CiLeases.digestsFor` asks of the daemons store
 (`registry/HttpDaemonDigests`: `HEAD /artifacts/daemons/<name>/<version>`, `Docker-Content-Digest`
 read strictly, successes memoized per process). Both keys are always present and empty when
-unresolved; a failed lookup never stops a lease.
+unresolved; a failed lookup never stops a lease. The bootstrap and the composed CLI fetch
+(`CiReleaseComposer.cliDownload`) spend them the same way: no valid digest or no `sha256sum`
+means no cache at all; a cached file is copied to its private target FIRST and the copy is hashed
+(a mismatch is removed and fetched again); a download always lands on the private target, is
+checked whenever there is a digest (a mismatch is a failed fetch), and only then fills the cache
+through a part file. Nothing from the volume runs unchecked. The fetch tests run a planted file,
+an empty and a malformed digest, a mismatching download and a `PATH` without `sha256sum`.
 
 **The bootstrap is also the only way to hand the slot a FILE.** The spec has no file field and
 qits-ci shares no volume with the slot, so a file can only be a value the container writes for

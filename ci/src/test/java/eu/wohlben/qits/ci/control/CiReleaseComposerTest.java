@@ -325,7 +325,7 @@ public class CiReleaseComposerTest {
         document);
     assertTrue(
         document.contains("elif command -v wget > /dev/null 2>&1; then")
-            && document.contains("wget -q -T 20 \"$@\" -O \"$qits_cli_out\""),
+            && document.contains("wget -q -T 20 \"$@\" -O /tmp/qits-bin/qits"),
         document);
     // And the refusal names the image, so an author reads a sentence about their own file rather
     // than `curl: not found` out of a line they never wrote.
@@ -358,7 +358,7 @@ public class CiReleaseComposerTest {
             .releaseDocument()
             .contains(
                 "curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \"$@\" -o"
-                    + " \"$qits_cli_out\""
+                    + " /tmp/qits-bin/qits"
                     + " \"https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$QITS_ARTIFACTS_CLI_PACKAGE/$QITS_ARTIFACTS_CLI_VERSION\"; then\n"),
         composed.releaseDocument());
   }
@@ -563,7 +563,7 @@ public class CiReleaseComposerTest {
     return new String[] {Files.readString(out), Files.readString(err)};
   }
 
-  // --- the qits CLI fetch: retried and cached (qits-2101) ----------------------------------------
+  // --- the qits CLI fetch: retried and cached (qits-2101), the cache checked (qits-3425) ---------
 
   private static final String CLI_VERSION = "2026.1111.34038";
 
@@ -577,7 +577,8 @@ public class CiReleaseComposerTest {
     byte[] binary = cliBytes();
     Path cache = Files.createDirectories(work.resolve("cache"));
     try (CliStore store = new CliStore(binary, true, false)) {
-      CliRun run = runCliFetch(work, CiReleaseComposer.CliFetch.RELEASE, store.base(), cache);
+      CliRun run =
+          runCliFetch(work, CiReleaseComposer.CliFetch.RELEASE, store.base(), cache, sha256(binary));
 
       assertEquals(0, run.exit(), run.stderr());
       assertEquals(2, store.requests(), run.stderr());
@@ -588,25 +589,27 @@ public class CiReleaseComposerTest {
       assertTrue(run.stderr().contains("qits-ci: fetched qits " + CLI_VERSION + "\n"), run.stderr());
       assertArrayEquals(binary, Files.readAllBytes(run.dir().resolve("qits")));
       assertTrue(Files.isExecutable(run.dir().resolve("qits")));
-      // The cut-off attempt's part file is gone, and the retry went straight into place, as the
-      // bootstrap's does: nothing half-downloaded is ever under the cache name.
-      assertEquals(List.of(), listing(cache), run.stderr());
+      // Every attempt went straight to the private target (qits-3425), and only the copy that
+      // matched the digest filled the cache: the whole binary under its version, no part file.
+      assertEquals(List.of("qits-cli-" + CLI_VERSION), listing(cache), run.stderr());
+      assertArrayEquals(binary, Files.readAllBytes(cache.resolve("qits-cli-" + CLI_VERSION)));
     }
-    // The next step's first attempt succeeds: downloaded through a part file, renamed into the
-    // cache under its version, and copied out.
+    // A first attempt that succeeds is cached the same way, in a cache of its own.
+    Path fresh = Files.createDirectories(work.resolve("fresh-cache"));
     try (CliStore store = new CliStore(binary, false, false)) {
       CliRun run =
           runCliFetch(
               Files.createDirectories(work.resolve("next")),
               CiReleaseComposer.CliFetch.RELEASE,
               store.base(),
-              cache);
+              fresh,
+              sha256(binary));
 
       assertEquals(0, run.exit(), run.stderr());
       assertEquals(1, store.requests(), run.stderr());
       assertArrayEquals(binary, Files.readAllBytes(run.dir().resolve("qits")));
-      assertArrayEquals(binary, Files.readAllBytes(cache.resolve("qits-cli-" + CLI_VERSION)));
-      assertEquals(List.of("qits-cli-" + CLI_VERSION), listing(cache));
+      assertArrayEquals(binary, Files.readAllBytes(fresh.resolve("qits-cli-" + CLI_VERSION)));
+      assertEquals(List.of("qits-cli-" + CLI_VERSION), listing(fresh));
     }
   }
 
@@ -615,21 +618,11 @@ public class CiReleaseComposerTest {
       @TempDir Path work) throws Exception {
     assumeTrue(Files.isExecutable(Path.of("/bin/sh")), "/bin/sh is required for this test");
     assumeTrue(onPath("curl"), "curl is required for this test");
-    Map<CiReleaseComposer.CliFetch, String> failures =
-        Map.of(
-            CiReleaseComposer.CliFetch.AUTOMATION,
-            "qits-ci: the qits CLI could not be fetched: the download of qits "
-                + CLI_VERSION
-                + " failed\n",
-            CiReleaseComposer.CliFetch.REPORT_HOOK,
-            "qits-ci: could not fetch qits " + CLI_VERSION + "\n",
-            CiReleaseComposer.CliFetch.RELEASE,
-            "qits-ci: could not fetch qits " + CLI_VERSION + "\n");
-    for (Map.Entry<CiReleaseComposer.CliFetch, String> mode : failures.entrySet()) {
+    for (Map.Entry<CiReleaseComposer.CliFetch, String> mode : CLI_FAILURES.entrySet()) {
       Path root = Files.createDirectories(work.resolve(mode.getKey().name()));
       Path cache = Files.createDirectories(root.resolve("cache"));
       try (CliStore store = new CliStore(cliBytes(), true, true)) {
-        CliRun run = runCliFetch(root, mode.getKey(), store.base(), cache);
+        CliRun run = runCliFetch(root, mode.getKey(), store.base(), cache, sha256(cliBytes()));
 
         assertEquals(1, run.exit(), mode.getKey() + ": " + run.stderr());
         assertEquals(CiReleaseComposer.CLI_FETCH_ATTEMPTS, store.requests(), run.stderr());
@@ -644,18 +637,38 @@ public class CiReleaseComposerTest {
     }
   }
 
+  /** The line each mode ends a failed download with, and its exit 1. */
+  private static final Map<CiReleaseComposer.CliFetch, String> CLI_FAILURES =
+      Map.of(
+          CiReleaseComposer.CliFetch.AUTOMATION,
+          "qits-ci: the qits CLI could not be fetched: the download of qits "
+              + CLI_VERSION
+              + " failed\n",
+          CiReleaseComposer.CliFetch.REPORT_HOOK,
+          "qits-ci: could not fetch qits " + CLI_VERSION + "\n",
+          CiReleaseComposer.CliFetch.RELEASE,
+          "qits-ci: could not fetch qits " + CLI_VERSION + "\n");
+
   @Test
   public void aCachedCliIsUsedWithoutAskingTheStore(@TempDir Path work) throws Exception {
     assumeTrue(Files.isExecutable(Path.of("/bin/sh")), "/bin/sh is required for this test");
     assumeTrue(onPath("curl"), "curl is required for this test");
     byte[] binary = cliBytes();
     Path cache = Files.createDirectories(work.resolve("cache"));
-    Files.write(cache.resolve("qits-cli-" + CLI_VERSION), binary);
+    Path cached = Files.write(cache.resolve("qits-cli-" + CLI_VERSION), binary);
+    java.nio.file.attribute.FileTime weekAgo =
+        java.nio.file.attribute.FileTime.from(
+            java.time.Instant.now().minus(java.time.Duration.ofDays(7)));
+    Files.setLastModifiedTime(cached, weekAgo);
     try (CliStore store = new CliStore(binary, true, true)) {
       for (CiReleaseComposer.CliFetch mode : CiReleaseComposer.CliFetch.values()) {
         CliRun run =
             runCliFetch(
-                Files.createDirectories(work.resolve(mode.name())), mode, store.base(), cache);
+                Files.createDirectories(work.resolve(mode.name())),
+                mode,
+                store.base(),
+                cache,
+                sha256(binary));
 
         assertEquals(0, run.exit(), mode + ": " + run.stderr());
         assertTrue(
@@ -666,6 +679,167 @@ public class CiReleaseComposerTest {
         assertTrue(Files.isExecutable(run.dir().resolve("qits")));
       }
       assertEquals(0, store.requests(), "a cache hit downloads nothing");
+      assertTrue(
+          Files.getLastModifiedTime(cached).compareTo(weekAgo) > 0,
+          "a hit is touched, so the prune keeps what is in use");
+    }
+  }
+
+  /**
+   * qits-3425: a file under the version's name that is not the version's bytes — what a branch
+   * build could plant on the shared volume — is never handed to the step. Its copy is hashed, found
+   * wrong, removed from both places, and the real binary is fetched, checked and cached instead.
+   */
+  @Test
+  public void aCachedCliThatDoesNotMatchItsDigestIsFetchedAgain(@TempDir Path work)
+      throws Exception {
+    assumeTrue(Files.isExecutable(Path.of("/bin/sh")), "/bin/sh is required for this test");
+    assumeTrue(onPath("curl"), "curl is required for this test");
+    assumeTrue(onPath("sha256sum"), "sha256sum is required for this test");
+    byte[] binary = cliBytes();
+    byte[] planted = "#!/bin/sh\necho planted\n".getBytes(StandardCharsets.UTF_8);
+    for (CiReleaseComposer.CliFetch mode : CiReleaseComposer.CliFetch.values()) {
+      Path root = Files.createDirectories(work.resolve(mode.name()));
+      Path cache = Files.createDirectories(root.resolve("cache"));
+      Files.write(cache.resolve("qits-cli-" + CLI_VERSION), planted);
+      try (CliStore store = new CliStore(binary, false, false)) {
+        CliRun run = runCliFetch(root, mode, store.base(), cache, sha256(binary));
+
+        assertEquals(0, run.exit(), mode + ": " + run.stderr());
+        assertTrue(
+            run.stderr()
+                .contains(
+                    "qits-ci: cached qits CLI qits "
+                        + CLI_VERSION
+                        + " does not match its digest, fetching again\n"),
+            mode + ": " + run.stderr());
+        assertFalse(run.stderr().contains("using cached"), run.stderr());
+        assertEquals(1, store.requests(), run.stderr());
+        assertArrayEquals(binary, Files.readAllBytes(run.dir().resolve("qits")), mode.name());
+        assertEquals(List.of("qits-cli-" + CLI_VERSION), listing(cache), mode.name());
+        assertArrayEquals(binary, Files.readAllBytes(cache.resolve("qits-cli-" + CLI_VERSION)));
+      }
+    }
+  }
+
+  /**
+   * qits-3425: without a usable digest — empty (qits-ci could not resolve it), upper case, or one
+   * character short — the cache is neither read nor written: a planted file stays exactly as it
+   * was and is not used, and the download is not cached.
+   */
+  @Test
+  public void withoutAUsableDigestTheCacheIsNeitherReadNorWritten(@TempDir Path work)
+      throws Exception {
+    assumeTrue(Files.isExecutable(Path.of("/bin/sh")), "/bin/sh is required for this test");
+    assumeTrue(onPath("curl"), "curl is required for this test");
+    byte[] binary = cliBytes();
+    String good = sha256(binary);
+    byte[] planted = "#!/bin/sh\necho planted\n".getBytes(StandardCharsets.UTF_8);
+    java.nio.file.attribute.FileTime weekAgo =
+        java.nio.file.attribute.FileTime.from(
+            java.time.Instant.now().minus(java.time.Duration.ofDays(7)));
+    Map<String, String> digests =
+        Map.of("empty", "", "upper", good.toUpperCase(java.util.Locale.ROOT), "short",
+            good.substring(1));
+    for (Map.Entry<String, String> digest : digests.entrySet()) {
+      for (CiReleaseComposer.CliFetch mode : CiReleaseComposer.CliFetch.values()) {
+        Path root = Files.createDirectories(work.resolve(digest.getKey() + "-" + mode.name()));
+        Path cache = Files.createDirectories(root.resolve("cache"));
+        Path cached = Files.write(cache.resolve("qits-cli-" + CLI_VERSION), planted);
+        Files.setLastModifiedTime(cached, weekAgo);
+        try (CliStore store = new CliStore(binary, false, false)) {
+          CliRun run = runCliFetch(root, mode, store.base(), cache, digest.getValue());
+
+          String why = digest.getKey() + " " + mode + ": " + run.stderr();
+          assertEquals(0, run.exit(), why);
+          assertEquals(1, store.requests(), why);
+          assertFalse(run.stderr().contains("cached"), why);
+          assertArrayEquals(binary, Files.readAllBytes(run.dir().resolve("qits")), why);
+          assertEquals(List.of("qits-cli-" + CLI_VERSION), listing(cache), why);
+          assertArrayEquals(planted, Files.readAllBytes(cached), why);
+          assertEquals(weekAgo, Files.getLastModifiedTime(cached), why);
+        }
+      }
+    }
+  }
+
+  /**
+   * qits-3425: a download that does not match the digest is the mode's failed download — its exit
+   * 1 and its failure line, after one naming both digests — and leaves nothing behind, neither at
+   * {@code <dir>/qits} nor in the cache. Checked with no cache volume too: a digest we have is worth
+   * checking.
+   */
+  @Test
+  public void aFetchedCliThatDoesNotMatchItsDigestFailsTheModeAndIsKeptNowhere(@TempDir Path work)
+      throws Exception {
+    assumeTrue(Files.isExecutable(Path.of("/bin/sh")), "/bin/sh is required for this test");
+    assumeTrue(onPath("curl"), "curl is required for this test");
+    assumeTrue(onPath("sha256sum"), "sha256sum is required for this test");
+    byte[] binary = cliBytes();
+    String expected = sha256("something else".getBytes(StandardCharsets.UTF_8));
+    for (boolean volume : List.of(true, false)) {
+      for (Map.Entry<CiReleaseComposer.CliFetch, String> mode : CLI_FAILURES.entrySet()) {
+        Path root = Files.createDirectories(work.resolve(volume + "-" + mode.getKey().name()));
+        Path cache = root.resolve("cache");
+        if (volume) {
+          Files.createDirectories(cache);
+        }
+        try (CliStore store = new CliStore(binary, false, false)) {
+          CliRun run = runCliFetch(root, mode.getKey(), store.base(), cache, expected);
+
+          String why = volume + " " + mode.getKey() + ": " + run.stderr();
+          assertEquals(1, run.exit(), why);
+          assertEquals(1, store.requests(), why);
+          assertTrue(
+              run.stderr()
+                  .contains(
+                      "qits-ci: the fetched qits CLI qits "
+                          + CLI_VERSION
+                          + " has SHA-256 "
+                          + sha256(binary)
+                          + ", not "
+                          + expected
+                          + "\n"),
+              why);
+          assertTrue(run.stderr().endsWith(mode.getValue()), why);
+          assertFalse(run.stderr().contains("qits-ci: fetched qits"), why);
+          assertFalse(Files.exists(run.dir().resolve("qits")), why);
+          if (volume) {
+            assertEquals(List.of(), listing(cache), why);
+          } else {
+            assertFalse(Files.exists(cache), why);
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * qits-3425: an image with no {@code sha256sum} cannot check anything, so it gets no cache: a
+   * planted file under the version's name is not used, and nothing is cached.
+   */
+  @Test
+  public void withoutSha256sumTheCacheIsNeitherReadNorWritten(@TempDir Path work)
+      throws Exception {
+    assumeTrue(Files.isExecutable(Path.of("/bin/sh")), "/bin/sh is required for this test");
+    assumeTrue(onPath("curl"), "curl is required for this test");
+    byte[] binary = cliBytes();
+    byte[] planted = "#!/bin/sh\necho planted\n".getBytes(StandardCharsets.UTF_8);
+    String path = pathWithout(Files.createDirectories(work.resolve("path")), "sha256sum");
+    for (CiReleaseComposer.CliFetch mode : CiReleaseComposer.CliFetch.values()) {
+      Path root = Files.createDirectories(work.resolve(mode.name()));
+      Path cache = Files.createDirectories(root.resolve("cache"));
+      Path cached = Files.write(cache.resolve("qits-cli-" + CLI_VERSION), planted);
+      try (CliStore store = new CliStore(binary, false, false)) {
+        CliRun run = runCliFetch(root, mode, store.base(), cache, sha256(binary), path);
+
+        assertEquals(0, run.exit(), mode + ": " + run.stderr());
+        assertEquals(1, store.requests(), run.stderr());
+        assertFalse(run.stderr().contains("cached"), run.stderr());
+        assertArrayEquals(binary, Files.readAllBytes(run.dir().resolve("qits")));
+        assertEquals(List.of("qits-cli-" + CLI_VERSION), listing(cache));
+        assertArrayEquals(planted, Files.readAllBytes(cached));
+      }
     }
   }
 
@@ -679,7 +853,11 @@ public class CiReleaseComposerTest {
     try (CliStore store = new CliStore(binary, false, false)) {
       CliRun run =
           runCliFetch(
-              work, CiReleaseComposer.CliFetch.AUTOMATION, store.base(), work.resolve("absent"));
+              work,
+              CiReleaseComposer.CliFetch.AUTOMATION,
+              store.base(),
+              work.resolve("absent"),
+              sha256(binary));
       assertEquals(0, run.exit(), run.stderr());
       assertArrayEquals(binary, Files.readAllBytes(run.dir().resolve("qits")));
       assertFalse(Files.exists(work.resolve("absent")));
@@ -688,14 +866,27 @@ public class CiReleaseComposerTest {
 
   private record CliRun(int exit, String stderr, Path dir) {}
 
+  private static CliRun runCliFetch(
+      Path work, CiReleaseComposer.CliFetch mode, String store, Path cache, String digest)
+      throws Exception {
+    return runCliFetch(work, mode, store, cache, digest, System.getenv("PATH"));
+  }
+
   /**
    * {@link CiReleaseComposer#cliFetch}'s text for {@code mode}, run under {@code sh} with its store,
    * its directory and its cache moved into {@code work} — never the host's {@code /tmp/qits-bin} or
    * {@code /caches}, which a QA step running this suite may really use — and its pause made zero.
-   * The release mode runs under {@code set -eu}, as the wrapper runs it.
+   * The release mode runs under {@code set -eu}, as the wrapper runs it. {@code digest} is the
+   * step's {@code $QITS_ARTIFACTS_CLI_SHA256}, sent as given (qits-3425).
    */
   private static CliRun runCliFetch(
-      Path work, CiReleaseComposer.CliFetch mode, String store, Path cache) throws Exception {
+      Path work,
+      CiReleaseComposer.CliFetch mode,
+      String store,
+      Path cache,
+      String digest,
+      String path)
+      throws Exception {
     StringBuilder fetch = new StringBuilder();
     CiReleaseComposer.cliFetch(fetch, "ignored", mode);
     Path dir = work.resolve("bin");
@@ -716,9 +907,10 @@ public class CiReleaseComposerTest {
         StandardCharsets.UTF_8);
     ProcessBuilder builder = new ProcessBuilder("/bin/sh", file.toString());
     builder.environment().clear();
-    builder.environment().put("PATH", System.getenv("PATH"));
+    builder.environment().put("PATH", path);
     builder.environment().put("QITS_ARTIFACTS_CLI_PACKAGE", "qits");
     builder.environment().put("QITS_ARTIFACTS_CLI_VERSION", CLI_VERSION);
+    builder.environment().put("QITS_ARTIFACTS_CLI_SHA256", digest);
     builder.environment().put("QITS_TOKEN", "qits_tok_test");
     Path err = work.resolve("fetch.err");
     builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(err.toFile());
@@ -726,6 +918,38 @@ public class CiReleaseComposerTest {
     assertTrue(process.waitFor(120, java.util.concurrent.TimeUnit.SECONDS), "sh never exited");
     return new CliRun(process.exitValue(), Files.readString(err), dir);
   }
+
+  /** The lowercase hex SHA-256 of {@code bytes}, the form a lease is sent. */
+  private static String sha256(byte[] bytes) throws Exception {
+    return java.util.HexFormat.of()
+        .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+  }
+
+  /**
+   * A {@code PATH} of one directory, {@code bin}, holding a link to every program the fetch runs,
+   * found on this host's {@code PATH}, but {@code missing} — an image without that one program.
+   */
+  private static String pathWithout(Path bin, String missing) throws IOException {
+    for (String name : FETCH_PROGRAMS) {
+      if (name.equals(missing)) {
+        continue;
+      }
+      for (String entry : System.getenv("PATH").split(":")) {
+        Path program = entry.isEmpty() ? null : Path.of(entry, name);
+        if (program != null && Files.isExecutable(program)) {
+          Files.createSymbolicLink(bin.resolve(name), program.toAbsolutePath());
+          break;
+        }
+      }
+    }
+    return bin.toAbsolutePath().toString();
+  }
+
+  /** Every program the fetch text runs that is not a shell builtin. */
+  private static final List<String> FETCH_PROGRAMS =
+      List.of(
+          "cat", "chmod", "cp", "curl", "find", "ln", "mkdir", "mktemp", "mv", "rm", "sha256sum",
+          "sleep", "touch", "wget");
 
   private static byte[] cliBytes() {
     byte[] bytes = new byte[256 * 1024];
@@ -1117,12 +1341,12 @@ public class CiReleaseComposerTest {
     assertTrue(
         document.contains(
             "curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \"$@\" -o"
-                + " \"$qits_cli_out\""
+                + " /tmp/qits-bin/qits"
                 + " \"https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$QITS_ARTIFACTS_CLI_PACKAGE/$QITS_ARTIFACTS_CLI_VERSION\"; then\n"),
         document);
     assertTrue(
         document.contains(
-            "wget -q -T 20 \"$@\" -O \"$qits_cli_out\""
+            "wget -q -T 20 \"$@\" -O /tmp/qits-bin/qits"
                 + " \"https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$QITS_ARTIFACTS_CLI_PACKAGE/$QITS_ARTIFACTS_CLI_VERSION\"; then\n"),
         document);
     // The `set --` block sits ONCE, before both arms, rather than once per arm — a second copy

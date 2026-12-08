@@ -79,7 +79,7 @@ public class CiDaemonBootstrapFetchTest {
   /** The output path typed into BOOTSTRAP, and how many times the real text spells it. */
   private static final String SHIPPED_OUTPUT_PATH = "/tmp/qits-ci-daemon";
 
-  private static final int SHIPPED_OUTPUT_PATH_USES = 6;
+  private static final int SHIPPED_OUTPUT_PATH_USES = 10;
 
   /**
    * The target's daemon cache volume (qits-1809), typed into BOOTSTRAP, and how many times the real
@@ -204,7 +204,7 @@ public class CiDaemonBootstrapFetchTest {
   @Test
   public void theBootstrapRetriesItsFetchAndSaysHowManyTimes() {
     String bootstrap = CiSlotSettings.BOOTSTRAP;
-    assertTrue(bootstrap.contains("while [ -n \"$daemon_out\" ]; do"), bootstrap);
+    assertTrue(bootstrap.contains("while [ -n \"$daemon_fetch\" ]; do"), bootstrap);
     assertTrue(bootstrap.contains("attempt=$((attempt + 1))"), bootstrap);
     assertTrue(bootstrap.contains("sleep " + PAUSE_SECONDS), bootstrap);
     assertTrue(bootstrap.contains("[ \"$attempt\" -ge " + ATTEMPTS + " ]"), bootstrap);
@@ -223,8 +223,9 @@ public class CiDaemonBootstrapFetchTest {
   // --- the daemon cache (qits-1809) --------------------------------------------------------------
 
   /**
-   * A miss: the lease downloads the daemon once, renames it into the cache under its version, runs
-   * the copy in {@code /tmp}, and prunes what has not been used for 14 days — a stale version and a
+   * A miss: the lease downloads the daemon once into {@code /tmp}, checks it against the lease's
+   * digest, copies it into the cache under its version through a part file (qits-3425), runs the
+   * copy in {@code /tmp}, and prunes what has not been used for 14 days — a stale version and a
    * part file a dead lease left.
    */
   @Test
@@ -241,13 +242,14 @@ public class CiDaemonBootstrapFetchTest {
     Files.setLastModifiedTime(deadPart, monthAgo);
 
     try (Daemons daemons = new Daemons(work)) {
-      Result result = run(work, daemons.url(), VERSION);
+      Result result = run(work, daemons.url(), VERSION, daemons.digest());
 
       assertEquals(0, result.exitCode, result.diagnosis());
       assertEquals(1, daemons.requests.size(), result.diagnosis());
       assertEquals("ran", Files.readString(work.resolve("marker")).strip(), "the daemon was exec'd");
       Path cached = cache.resolve("qits-ci-daemon-" + VERSION);
       assertEquals(daemons.script(), Files.readString(cached), "the version is cached whole");
+      assertEquals(daemons.digest(), sha256(Files.readAllBytes(cached)), "the checked bytes");
       assertTrue(
           result.stderr.contains("qits-ci: fetched ci daemon " + VERSION + " and cached it"),
           result.diagnosis());
@@ -262,7 +264,10 @@ public class CiDaemonBootstrapFetchTest {
     }
   }
 
-  /** A hit: the cached version is copied and run, with no request to qits-artifacts at all. */
+  /**
+   * A hit: the cached version is copied, its copy matches the lease's digest, and it is run, with no
+   * request to qits-artifacts at all.
+   */
   @Test
   @EnabledOnOs(OS.LINUX)
   public void aCacheHitRunsTheCachedDaemonWithoutARequest() throws Exception {
@@ -277,7 +282,7 @@ public class CiDaemonBootstrapFetchTest {
     Files.setLastModifiedTime(cached, weekAgo);
 
     try (Daemons daemons = new Daemons(work)) {
-      Result result = run(work, daemons.url(), VERSION);
+      Result result = run(work, daemons.url(), VERSION, sha256(Files.readAllBytes(cached)));
 
       assertEquals(0, result.exitCode, result.diagnosis());
       assertEquals(List.of(), daemons.requests, "a hit makes no request");
@@ -298,7 +303,7 @@ public class CiDaemonBootstrapFetchTest {
     Path work = Files.createTempDirectory("ci-bootstrap-no-cache");
 
     try (Daemons daemons = new Daemons(work)) {
-      Result result = run(work, daemons.url(), VERSION);
+      Result result = run(work, daemons.url(), VERSION, daemons.digest());
 
       assertEquals(0, result.exitCode, result.diagnosis());
       assertEquals(1, daemons.requests.size(), result.diagnosis());
@@ -317,7 +322,7 @@ public class CiDaemonBootstrapFetchTest {
     Path cache = Files.createDirectories(work.resolve("caches-ci-daemon"));
 
     try (Daemons daemons = new Daemons(work)) {
-      Result result = run(work, daemons.url(), null);
+      Result result = run(work, daemons.url(), null, daemons.digest());
 
       assertEquals(0, result.exitCode, result.diagnosis());
       assertEquals(1, daemons.requests.size(), result.diagnosis());
@@ -339,7 +344,7 @@ public class CiDaemonBootstrapFetchTest {
     Files.setPosixFilePermissions(cache, PosixFilePermissions.fromString("r-xr-xr-x"));
 
     try (Daemons daemons = new Daemons(work)) {
-      Result result = run(work, daemons.url(), VERSION);
+      Result result = run(work, daemons.url(), VERSION, daemons.digest());
 
       assertEquals(0, result.exitCode, result.diagnosis());
       assertEquals(1, daemons.requests.size(), result.diagnosis());
@@ -349,6 +354,195 @@ public class CiDaemonBootstrapFetchTest {
       Files.setPosixFilePermissions(cache, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
   }
+
+  // --- the cache is checked, because every lease can write it (qits-3425) -------------------------
+
+  /**
+   * A file under the version's name that is not the version's bytes — what a branch build could
+   * plant on the shared volume — is copied out, hashed, found wrong and never run: it is removed,
+   * the real daemon is fetched, checked, run and cached in its place.
+   */
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  public void aCachedDaemonThatDoesNotMatchItsDigestIsNeverRun() throws Exception {
+    assumeShell();
+    assumeTrue(onPath("sha256sum"), "sha256sum is required for this test");
+    Path work = Files.createTempDirectory("ci-bootstrap-cache-planted");
+    Path cache = Files.createDirectories(work.resolve("caches-ci-daemon"));
+    Path cached = Files.writeString(cache.resolve("qits-ci-daemon-" + VERSION), planted(work));
+
+    try (Daemons daemons = new Daemons(work)) {
+      Result result = run(work, daemons.url(), VERSION, daemons.digest());
+
+      assertEquals(0, result.exitCode, result.diagnosis());
+      assertEquals("ran", Files.readString(work.resolve("marker")).strip(), result.diagnosis());
+      assertEquals(1, daemons.requests.size(), result.diagnosis());
+      assertTrue(
+          result.stderr.contains(
+              "qits-ci: cached ci daemon " + VERSION + " does not match its digest, fetching again"),
+          result.diagnosis());
+      assertFalse(result.stderr.contains("using cached"), result.diagnosis());
+      assertEquals(daemons.script(), Files.readString(cached), "the real bytes replaced it");
+      assertNoPartFile(cache);
+    }
+  }
+
+  /**
+   * No usable digest — empty (qits-ci could not resolve it), upper case, or a character short — and
+   * the cache is neither read nor written: a planted file is not run and stays exactly as it was,
+   * and the download is not cached.
+   */
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  public void withoutAUsableDigestTheCacheIsNeitherReadNorWritten() throws Exception {
+    assumeShell();
+    for (String digest : List.of("", "upper", "short")) {
+      Path work = Files.createTempDirectory("ci-bootstrap-no-digest");
+      Path cache = Files.createDirectories(work.resolve("caches-ci-daemon"));
+      String plantedScript = planted(work);
+      Path cached = Files.writeString(cache.resolve("qits-ci-daemon-" + VERSION), plantedScript);
+      FileTime weekAgo = FileTime.from(Instant.now().minus(Duration.ofDays(7)));
+      Files.setLastModifiedTime(cached, weekAgo);
+
+      try (Daemons daemons = new Daemons(work)) {
+        String sent =
+            switch (digest) {
+              case "upper" -> daemons.digest().toUpperCase(java.util.Locale.ROOT);
+              case "short" -> daemons.digest().substring(1);
+              default -> digest;
+            };
+        Result result = run(work, daemons.url(), VERSION, sent);
+
+        String why = "digest '" + sent + "': " + result.diagnosis();
+        assertEquals(0, result.exitCode, why);
+        assertEquals("ran", Files.readString(work.resolve("marker")).strip(), why);
+        assertEquals(1, daemons.requests.size(), why);
+        assertFalse(result.stderr.contains("cache"), why);
+        assertEquals(plantedScript, Files.readString(cached), why);
+        assertEquals(weekAgo, Files.getLastModifiedTime(cached), why);
+        try (var listing = Files.list(cache)) {
+          assertEquals(1, listing.count(), why);
+        }
+      }
+    }
+  }
+
+  /**
+   * A download that does not match the digest is never run and never cached: the bootstrap exits 1
+   * naming both digests. Checked with no cache volume too — a digest we have is worth checking.
+   */
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  public void aFetchedDaemonThatDoesNotMatchItsDigestIsNeverRun() throws Exception {
+    assumeShell();
+    assumeTrue(onPath("sha256sum"), "sha256sum is required for this test");
+    String expected = sha256("something else".getBytes(StandardCharsets.UTF_8));
+    for (boolean volume : List.of(true, false)) {
+      Path work = Files.createTempDirectory("ci-bootstrap-fetched-mismatch");
+      Path cache = work.resolve("caches-ci-daemon");
+      if (volume) {
+        Files.createDirectories(cache);
+      }
+      try (Daemons daemons = new Daemons(work)) {
+        Result result = run(work, daemons.url(), VERSION, expected);
+
+        String why = "volume " + volume + ": " + result.diagnosis();
+        assertEquals(1, result.exitCode, why);
+        assertFalse(Files.exists(work.resolve("marker")), "it was never run: " + why);
+        assertFalse(Files.exists(work.resolve("qits-ci-daemon")), why);
+        assertTrue(
+            result.stderr.contains(
+                "qits-ci: the fetched ci daemon "
+                    + VERSION
+                    + " has SHA-256 "
+                    + daemons.digest()
+                    + ", not "
+                    + expected),
+            why);
+        if (volume) {
+          try (var listing = Files.list(cache)) {
+            assertEquals(0, listing.count(), "nothing is cached: " + why);
+          }
+        } else {
+          assertFalse(Files.exists(cache), why);
+        }
+      }
+    }
+  }
+
+  /**
+   * An image without {@code sha256sum} cannot check anything, so it gets no cache: a planted file is
+   * not run and stays as it was, and nothing is cached. The image is played by a {@code PATH} of
+   * links to every program on this host's but {@code sha256sum}.
+   */
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  public void withoutSha256sumTheCacheIsNeitherReadNorWritten() throws Exception {
+    assumeShell();
+    Path work = Files.createTempDirectory("ci-bootstrap-no-sha256sum");
+    Path cache = Files.createDirectories(work.resolve("caches-ci-daemon"));
+    String plantedScript = planted(work);
+    Path cached = Files.writeString(cache.resolve("qits-ci-daemon-" + VERSION), plantedScript);
+    String path = pathWithout(Files.createDirectories(work.resolve("path")), "sha256sum");
+
+    try (Daemons daemons = new Daemons(work)) {
+      Result result = run(underTemp(work), work, daemons.url(), VERSION, daemons.digest(), path);
+
+      assertEquals(0, result.exitCode, result.diagnosis());
+      assertEquals("ran", Files.readString(work.resolve("marker")).strip(), result.diagnosis());
+      assertEquals(1, daemons.requests.size(), result.diagnosis());
+      assertFalse(result.stderr.contains("cache"), result.diagnosis());
+      assertEquals(plantedScript, Files.readString(cached));
+      try (var listing = Files.list(cache)) {
+        assertEquals(1, listing.count(), result.diagnosis());
+      }
+    }
+  }
+
+  /** A stand-in for a planted daemon: one that says so in {@code work/marker} if it is ever run. */
+  private static String planted(Path work) {
+    return "#!/bin/sh\necho planted > " + work.resolve("marker") + "\nexit 0\n";
+  }
+
+  private static void assertNoPartFile(Path cache) throws IOException {
+    try (var listing = Files.list(cache)) {
+      assertTrue(
+          listing.noneMatch(file -> file.getFileName().toString().contains(".part.")),
+          "no part file is left behind");
+    }
+  }
+
+  /** The lowercase hex SHA-256 of {@code bytes}, the form a lease is sent. */
+  private static String sha256(byte[] bytes) throws Exception {
+    return java.util.HexFormat.of()
+        .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+  }
+
+  /**
+   * A {@code PATH} of one directory, {@code bin}, holding a link to every program the fetch runs,
+   * found on this host's {@code PATH}, but {@code missing} — an image without that one program.
+   */
+  private static String pathWithout(Path bin, String missing) throws IOException {
+    for (String name : FETCH_PROGRAMS) {
+      if (name.equals(missing)) {
+        continue;
+      }
+      for (String entry : System.getenv("PATH").split(":")) {
+        Path program = entry.isEmpty() ? null : Path.of(entry, name);
+        if (program != null && Files.isExecutable(program)) {
+          Files.createSymbolicLink(bin.resolve(name), program.toAbsolutePath());
+          break;
+        }
+      }
+    }
+    return bin.toAbsolutePath().toString();
+  }
+
+  /** Every program the fetch text runs that is not a shell builtin. */
+  private static final List<String> FETCH_PROGRAMS =
+      List.of(
+          "cat", "chmod", "cp", "curl", "find", "ln", "mkdir", "mktemp", "mv", "rm", "sha256sum",
+          "sleep", "touch", "wget");
 
   // --- a slow but moving download (qits-1809) -----------------------------------------------------
 
@@ -443,8 +637,22 @@ public class CiDaemonBootstrapFetchTest {
     return run(underTemp(work), work, url, version);
   }
 
-  /** {@code bootstrap} under {@code /bin/sh}, hermetic but for the url and, if any, the version. */
+  private static Result run(Path work, String url, String version, String digest)
+      throws Exception {
+    return run(underTemp(work), work, url, version, digest, System.getenv("PATH"));
+  }
+
   private static Result run(String bootstrap, Path work, String url, String version)
+      throws Exception {
+    return run(bootstrap, work, url, version, null, System.getenv("PATH"));
+  }
+
+  /**
+   * {@code bootstrap} under {@code /bin/sh}, hermetic but for the url and, if any, the version and
+   * the digest ({@code $QITS_CI_DAEMON_SHA256}, qits-3425), on {@code path}.
+   */
+  private static Result run(
+      String bootstrap, Path work, String url, String version, String digest, String path)
       throws Exception {
     Path out = work.resolve("stdout");
     Path err = work.resolve("stderr");
@@ -452,9 +660,13 @@ public class CiDaemonBootstrapFetchTest {
     builder.redirectOutput(out.toFile());
     builder.redirectError(err.toFile());
     Map<String, String> env = HermeticEnvironment.of(builder);
+    env.put("PATH", path);
     env.put("QITS_CI_DAEMON_BINARY_URL", url);
     if (version != null) {
       env.put("QITS_CI_DAEMON_VERSION", version);
+    }
+    if (digest != null) {
+      env.put("QITS_CI_DAEMON_SHA256", digest);
     }
     Process process = builder.start();
     if (!process.waitFor(PROCESS_WAIT_SECONDS, TimeUnit.SECONDS)) {
@@ -529,6 +741,11 @@ public class CiDaemonBootstrapFetchTest {
 
     String script() {
       return script;
+    }
+
+    /** The digest qits-ci would send for these bytes (qits-3425). */
+    String digest() throws Exception {
+      return sha256(script.getBytes(StandardCharsets.UTF_8));
     }
 
     @Override
