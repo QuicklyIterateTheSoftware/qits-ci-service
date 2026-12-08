@@ -24,22 +24,24 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
 /**
- * The sole production {@link CiRepositoryListing}: {@code GET {qits.ci.projects-url}
- * /projects/api/repositories} → {@code {"repositories":[{"id","projectId","name","mainBranch"}, …]}}.
+ * The sole production {@link CiRepositoryListing}: {@code GET {qits.ci.git-host-url}
+ * /githost/api/repository-records} → {@code {"repositories":[{"id","projectId","name","mainBranch",
+ * …}, …]}}, the githost's repository rows (qits-3387: the githost owns repositories; it answered
+ * {@code GET {qits.ci.projects-url}/projects/api/repositories} of qits-projects until then, the same
+ * fields).
  *
  * <p>It is the enumeration the trigger engine prefers, and it exists because the git host's own
  * {@code GET /git} stopped being usable for it: after the identity cutover that route is an internal
- * storage listing answering opaque UUIDs, gated to qits-projects' own client. qits-projects is where
- * the public {@code (projectId, name)} coordinate lives, so that is where the candidate list comes
- * from — and a candidate without a name is a candidate no trigger file could ever select and no
- * clone URL could be built for.
+ * storage listing answering opaque UUIDs. The rows are where the public {@code (projectId, name)}
+ * coordinate lives, so that is where the candidate list comes from — and a candidate without a name
+ * is a candidate no trigger file could ever select and no clone URL could be built for.
  *
- * <p><b>The url is configured, unlike the git host's, and the key is a kill switch.</b> {@code
- * qits.ci.projects-url} has no default: unset means this listing is not {@link #configured()}, and
- * {@code ListedAndKnownCiRepos} asks the git host instead — which is what keeps a pre-cutover
- * platform triggering and a clone-alone build of this repository running with no qits-projects
- * anywhere. It could not be derived the way the git host's listing url is: this is a different
- * service at a different address, not a second path under one qits-ci already holds.
+ * <p><b>{@code qits.ci.projects-url} stays the kill switch.</b> It has no default outside the prod
+ * profile: unset means this listing is not {@link #configured()}, and {@code ListedAndKnownCiRepos}
+ * asks the git host's storage listing instead — which is what keeps a clone-alone build of this
+ * repository and a dev run with no platform behind it working exactly as before. The read itself
+ * goes to {@code qits.ci.git-host-url}, the address every other git host read of this service
+ * uses, so the move needs no new setting.
  *
  * <p><b>Never throws.</b> An unreachable service, a non-200 (the contract says a failed read is a
  * 5xx), a body that is not JSON and a body without a {@code repositories} array are each one WARN
@@ -89,18 +91,21 @@ public class HttpProjectsRepoListing implements CiRepositoryListing {
   /** How long one successful listing stands in for the next read. */
   static final Duration CACHE_TTL = Duration.ofSeconds(5);
 
-  /** The path qits-projects serves its repository catalogue under. */
-  static final String LISTING_PATH = "/projects/api/repositories";
+  /** The path the githost serves its repository rows under. */
+  static final String LISTING_PATH = "/githost/api/repository-records";
 
   private HttpClient client;
 
   /**
-   * Where qits-projects answers. <b>Optional and unset by default</b> — see the class javadoc: an
-   * absent value is a deployment that has not moved to the projects catalogue yet, not a
-   * misconfiguration.
+   * The kill switch. <b>Optional and unset outside the prod profile</b> — see the class javadoc: an
+   * absent value is a deployment that has not moved to the catalogue, not a misconfiguration.
    */
   @ConfigProperty(name = "qits.ci.projects-url")
   Optional<String> projectsUrl;
+
+  /** Where the githost answers: the catalogue is read from its repository rows. */
+  @ConfigProperty(name = "qits.ci.git-host-url")
+  String gitHostUrl;
 
   @Inject ObjectMapper objectMapper;
   @Inject QitsHttpClients clients;
@@ -139,10 +144,10 @@ public class HttpProjectsRepoListing implements CiRepositoryListing {
     }
     String url = listingUrl();
     if (!isHttp(url)) {
-      // A qits-projects addressed over anything but HTTP serves no listing and never could. DEBUG
+      // A githost addressed over anything but HTTP serves no listing and never could. DEBUG
       // rather than WARN, the argument HttpGitHostRepoListing makes: a warning per event forever is
       // how a log stops being read.
-      LOG.debugf("%s is not an HTTP qits-projects — no repository listing to read", url);
+      LOG.debugf("%s is not an HTTP githost — no repository listing to read", url);
       return List.of();
     }
     List<CiRepoRef> repositories = read(url);
@@ -236,7 +241,8 @@ public class HttpProjectsRepoListing implements CiRepositoryListing {
     CiRepoRef ref =
         CiRepoRef.of(text(entry, "id"), text(entry, "projectId"), text(entry, "name"));
     if (!ref.named()) {
-      // No public address ⇒ no content route ⇒ no trigger files to read. Not a candidate.
+      // No public address ⇒ no content route ⇒ no trigger files to read. Not a candidate. A githost
+      // row with no name yet (a bare the follow has not named) is the same case.
       return null;
     }
     try {
@@ -251,9 +257,9 @@ public class HttpProjectsRepoListing implements CiRepositoryListing {
     return at == null || !at.isTextual() ? null : at.textValue();
   }
 
-  /** {@code <base>/projects/api/repositories}. */
+  /** {@code <git host>/githost/api/repository-records}. */
   String listingUrl() {
-    return projectsUrl.orElse("").replaceAll("/+$", "") + LISTING_PATH;
+    return (gitHostUrl == null ? "" : gitHostUrl).strip().replaceAll("/+$", "") + LISTING_PATH;
   }
 
   private static boolean isHttp(String url) {

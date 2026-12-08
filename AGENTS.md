@@ -1927,8 +1927,9 @@ names"), and what follows is what biting it feels like.
   `KnownCiRepos`' answer.
 
   **Which catalogue is a config kill switch, and the candidate unit is a `CiRepoRef`.** With
-  `qits.ci.projects-url` set it is qits-projects' `GET /projects/api/repositories` →
-  `{"repositories":[{id, projectId, name, mainBranch}]}` through the `CiRepositoryListing` port
+  `qits.ci.projects-url` set it is the githost's `GET <qits.ci.git-host-url>/githost/api/repository-records`
+  (qits-projects' `GET /projects/api/repositories` until qits-3387) →
+  `{"repositories":[{id, projectId, name, mainBranch, …}]}` through the `CiRepositoryListing` port
   (`service/…/projects/HttpProjectsRepoListing`) — the only listing that can answer a public NAME,
   which after the identity cutover is the only thing a trigger file can select on or a content read
   can be addressed by. With the key unset it is the git host's own `GET <qits.ci.git-host-url>/git`

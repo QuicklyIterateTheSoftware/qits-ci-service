@@ -8,8 +8,8 @@ artifacts:
 # consumers build their pacts from (qits-3348), plus the `@contracts/qits-ci` docs bundle. The composed postlude publishes
 # them after the release step below. `contracts/GoldenMasterRecordingTest` records them.
 # THE PACTS (qits-1149, qits-1163): qits-ci's own consumer pacts, flat in `pacts/` as
-# `qits-ci-service_<provider>.json` — against qits-projects (the repository catalogue), qits-githost
-# (the storage listing and the content reads), qits-artifacts (presence and digests) and qits-idp
+# `qits-ci-service_<provider>.json` — against qits-projects (release requests and projects), qits-githost
+# (the repository catalogue, the storage listing and the content reads), qits-artifacts (presence and digests) and qits-idp
 # (commissioning; contracts/consumer/PeerContracts). The platform packs each as
 # eu.wohlben.qits:qits-ci-service-pacts-<provider>, published only when it changed. What
 # qits-eventstream asks qits-events on qits-ci's behalf (the durable listeners' catch-up reads and
