@@ -455,6 +455,33 @@ public class CiRunRepository implements PanacheRepositoryBase<CiRun, String> {
   }
 
   /**
+   * One repository as a run row records it: the storage id and the public {@code (projectId,
+   * repoName)} pair written beside it, either half of which is null on a row older than the
+   * identity campaign.
+   */
+  public record RepoCoordinate(String repoId, String projectId, String repoName) {}
+
+  /**
+   * Every distinct {@code (repoId, projectId, repoName)} on a build run (qits-3440). {@link
+   * #distinctRepoIds} answers ids alone, and an id is not an address the git host serves: a
+   * repository qits-ci knows only from its run rows was read {@code /git/<uuid>/tree/main} and
+   * answered 404 on every event. The pair is on the row already — {@link #renameRepository} keeps it
+   * current — so the known set can be read by name like every other candidate. A repository may
+   * appear more than once (rows from before and after it was named); the caller picks.
+   */
+  public List<RepoCoordinate> distinctRepoCoordinates() {
+    return getEntityManager()
+        .createQuery(
+            "select distinct r.repoId, r.projectId, r.repoName from CiRun r where r.purpose = ?1",
+            Object[].class)
+        .setParameter(1, CiRunPurpose.BUILD)
+        .getResultList()
+        .stream()
+        .map(row -> new RepoCoordinate((String) row[0], (String) row[1], (String) row[2]))
+        .toList();
+  }
+
+  /**
    * One run, read with its row locked for the rest of the caller's transaction ({@code SELECT ...
    * FOR UPDATE}), or null. What serialises the re-fires of one run (qits-2164): a retry's insert
    * holds its source's row while it asks {@link #findStandingRetryOf} and writes the new row, so a

@@ -53,11 +53,17 @@ public interface CiConfigSource {
       /** The branch was resolved. {@code files} is what it carries, possibly nothing. */
       FOUND,
       /**
-       * The repository or the branch could not be read — the git host is down, the repository was
-       * deleted, or it has no such branch. Indistinguishable here on purpose: all three mean "no
-       * trigger can be evaluated for this repository right now", and none of them is a run.
+       * The repository or the branch could not be read — the git host is down, or it answered
+       * something that is not an answer. Nothing was learned about the repository.
        */
-      UNREACHABLE
+      UNREACHABLE,
+      /**
+       * The git host answered 404 for the branch itself: the repository is gone, or it has no such
+       * branch (qits-3440). To the trigger engine this is {@link #UNREACHABLE} — no trigger can be
+       * evaluated, and none of it is a run — but unlike a blip it is an answer, so the listing cache
+       * backs off on it instead of asking again on every event.
+       */
+      MISSING
     }
 
     public static EventTriggerLookup found(String headSha, List<EventTriggerFile> files) {
@@ -66,6 +72,10 @@ public interface CiConfigSource {
 
     public static EventTriggerLookup unreachable() {
       return new EventTriggerLookup(Status.UNREACHABLE, null, List.of());
+    }
+
+    public static EventTriggerLookup missing() {
+      return new EventTriggerLookup(Status.MISSING, null, List.of());
     }
   }
 

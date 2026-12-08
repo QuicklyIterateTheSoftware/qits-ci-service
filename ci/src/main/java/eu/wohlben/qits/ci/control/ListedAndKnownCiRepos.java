@@ -78,6 +78,15 @@ public class ListedAndKnownCiRepos implements CiCandidateRepos {
   }
 
   /**
+   * The catalogue alone — never the known set, whose project and name come off run rows and
+   * address a repository without proving where it lives (qits-3440).
+   */
+  @Override
+  public List<CiRepoRef> placed() {
+    return catalogue();
+  }
+
+  /**
    * The platform's catalogue: qits-projects when this deployment names one, the git host's storage
    * listing otherwise. Never both — a configured qits-projects is the authority on which
    * repositories exist, and adding the storage listing under it would put UUIDs nothing can address

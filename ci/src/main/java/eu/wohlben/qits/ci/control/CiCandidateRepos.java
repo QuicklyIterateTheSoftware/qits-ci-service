@@ -49,4 +49,21 @@ public interface CiCandidateRepos {
    * knows only from its own run rows has no name and is read id-addressed, exactly as before.
    */
   List<CiRepoRef> candidates();
+
+  /**
+   * The repositories the platform's <b>catalogue</b> places in a project — the only answer a scope
+   * check may read (qits-3440). {@link #candidates()} also carries the {@code (projectId, name)} a
+   * run row recorded, which is good enough to <em>address</em> a repository's trigger files but is
+   * not proof of where it lives now: a repository the catalogue has stopped listing (retired, moved,
+   * or simply unanswered this time) would otherwise be placed by qits-ci's own history, and a scoped
+   * caller — an agent cancelling or retrying a run — would be admitted to it. A candidate missing here
+   * is in no project at all, which is the fail-closed rule {@code requireRepositoryInProject} and
+   * the scoped trigger evaluation both state.
+   *
+   * <p>The default answers {@link #candidates()}, for an implementation whose every entry already
+   * comes from a catalogue (the suite's fakes); one that mixes in run-row knowledge overrides it.
+   */
+  default List<CiRepoRef> placed() {
+    return candidates();
+  }
 }
