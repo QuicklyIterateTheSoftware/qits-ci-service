@@ -3,17 +3,19 @@ package eu.wohlben.qits.ci.control;
 import java.util.List;
 
 /**
- * "Every repository the platform holds, with its public name" — qits-projects' catalogue, read once
- * per arriving event by {@link ListedAndKnownCiRepos}.
+ * "Every repository the platform holds, with its public name" — the githost's repository rows
+ * (qits-projects' catalogue until qits-3387), read once per arriving event by {@link
+ * ListedAndKnownCiRepos}.
  *
  * <p>It replaces {@link GitHostRepoListing} as the enumeration the trigger engine prefers, and the
  * reason is the identity cutover rather than taste: the git host's own {@code GET /git} is an
  * internal storage listing that answers opaque UUIDs, and a UUID is not something a trigger file can
- * name or a clone URL can be built from. qits-projects is where the {@code (projectId, name)} pair
- * lives, so that is where the candidate list comes from.
+ * name or a clone URL can be built from. The repository rows are where the {@code (projectId,
+ * name)} pair lives, so that is where the candidate list comes from.
  *
  * <pre>
- *   GET {qits.ci.projects-url}/projects/api/repositories
+ *   GET {qits.ci.git-host-url}/githost/api/repository-records   (qits-projects' GET
+ *       {qits.ci.projects-url}/projects/api/repositories until qits-3387)
  *   200 {"repositories":[{"id","projectId","name","mainBranch"}, …]}
  * </pre>
  *
@@ -22,7 +24,7 @@ import java.util.List;
  * GitHostRepoListing} are ports here and hand-rolled clients in {@code service}.
  *
  * <p><b>Two answers, and they mean different things.</b> {@link #configured()} says whether this
- * deployment names a qits-projects at all; {@link #repositories()} says what it holds. An
+ * deployment switches the catalogue on ({@code qits.ci.projects-url}); {@link #repositories()} says what it holds. An
  * unconfigured listing is not a failed read — it is a deployment that predates the cutover, or a
  * clone-alone build, and the caller falls back to the git host's listing rather than shrinking the
  * candidate set. That is the campaign's standing kill-switch shape.
@@ -36,7 +38,7 @@ public interface CiRepositoryListing {
   boolean configured();
 
   /**
-   * Every repository qits-projects holds, or an <b>empty list</b> when the catalogue could not be
+   * Every repository the catalogue holds, or an <b>empty list</b> when the catalogue could not be
    * read. <b>Never throws</b>: this runs on {@code ci-trigger-worker} in front of the evaluation,
    * and a read failure must not shrink the candidate set below what qits-ci already knows, let alone
    * abort the evaluation. An implementation logs its own WARN and answers empty.

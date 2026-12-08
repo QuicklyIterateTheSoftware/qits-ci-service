@@ -23,8 +23,9 @@ import org.junit.jupiter.api.Test;
 
 /**
  * {@link HttpProjectsRepoListing} on its own — plain JUnit against a real server on a real socket,
- * no Quarkus, since its only collaborators are a plain {@code ObjectMapper} and a config value. The
- * same shape as {@code githost/HttpGitHostRepoListingTest}, one service over.
+ * no Quarkus, since its only collaborators are a plain {@code ObjectMapper} and two config values.
+ * The same shape as {@code githost/HttpGitHostRepoListingTest}: since qits-3387 the stub stands in
+ * for the githost's repository rows.
  *
  * <p>Two contracts are under test rather than one. The <b>read</b>: every way it can fail answers
  * the empty list, because the caller turns that into "the repositories qits-ci already knows" and a
@@ -79,17 +80,18 @@ public class HttpProjectsRepoListingTest {
   }
 
   @Test
-  public void theCatalogueIsReadFromTheProjectsApiAndCarriesTheQitsOidcClientsBearer() {
+  public void theCatalogueIsReadFromTheGithostsRowsAndCarriesTheQitsOidcClientsBearer() {
     body =
         "{\"repositories\":["
-            + "{\"id\":\"a1\",\"projectId\":\"qits\",\"name\":\"qits-ci\",\"mainBranch\":\"main\"},"
+            + "{\"id\":\"a1\",\"projectId\":\"qits\",\"name\":\"qits-ci\",\"mainBranch\":\"main\","
+            + "\"shortSlug\":\"qcis\",\"names\":[\"qits-ci\"]},"
             + "{\"id\":\"b2\",\"projectId\":\"qits\",\"name\":\"qits-blobstore\"}]}";
 
     assertEquals(
         List.of(
             new CiRepoRef("a1", "qits", "qits-ci"), new CiRepoRef("b2", "qits", "qits-blobstore")),
         listing().repositories());
-    assertEquals(List.of("/projects/api/repositories"), paths);
+    assertEquals(List.of("/githost/api/repository-records"), paths);
     assertEquals(
         List.of("Bearer machine-token"),
         authorizations,
@@ -108,7 +110,7 @@ public class HttpProjectsRepoListingTest {
     body = "{\"repositories\":[{\"id\":\"a1\",\"projectId\":\"qits\",\"name\":\"qits-ci\"}]}";
 
     assertEquals(1, listing("http://127.0.0.1:" + port + "/").repositories().size());
-    assertEquals(List.of("/projects/api/repositories"), paths);
+    assertEquals(List.of("/githost/api/repository-records"), paths);
   }
 
   @Test
@@ -152,7 +154,17 @@ public class HttpProjectsRepoListingTest {
   }
 
   @Test
-  public void anUnreachableProjectsAnswersEmptyRatherThanThrowing() throws Exception {
+  public void anUnsetGithostIsNotCalledAtAll() {
+    HttpProjectsRepoListing listing = listing("http://127.0.0.1:" + port);
+    listing.gitHostUrl = null;
+
+    assertTrue(listing.configured(), "the kill switch is qits.ci.projects-url alone");
+    assertTrue(listing.repositories().isEmpty());
+    assertEquals(0, reads.get());
+  }
+
+  @Test
+  public void anUnreachableGithostAnswersEmptyRatherThanThrowing() throws Exception {
     int deadPort;
     try (ServerSocket socket = new ServerSocket(0)) {
       deadPort = socket.getLocalPort();
@@ -185,8 +197,8 @@ public class HttpProjectsRepoListingTest {
   }
 
   @Test
-  public void aProjectsUrlThatIsNotHttpIsNotCalledAtAll() {
-    assertTrue(listing("file:///tmp/qits-projects").repositories().isEmpty());
+  public void aGithostUrlThatIsNotHttpIsNotCalledAtAll() {
+    assertTrue(listing("file:///tmp/qits-githost").repositories().isEmpty());
     assertEquals(0, reads.get(), "no socket is opened for a scheme that cannot answer");
   }
 
@@ -206,7 +218,7 @@ public class HttpProjectsRepoListingTest {
 
   @Test
   public void aFailedReadIsNotCached() {
-    // Otherwise a qits-projects that came back up would stay invisible for the whole window.
+    // Otherwise a githost that came back up would stay invisible for the whole window.
     status = 503;
     HttpProjectsRepoListing listing = listing();
     assertTrue(listing.repositories().isEmpty());
@@ -221,13 +233,15 @@ public class HttpProjectsRepoListingTest {
     return listing("http://127.0.0.1:" + port);
   }
 
-  private HttpProjectsRepoListing listing(String projectsUrl) {
-    return listing(projectsUrl, "machine-token");
+  private HttpProjectsRepoListing listing(String gitHostUrl) {
+    return listing(gitHostUrl, "machine-token");
   }
 
-  private HttpProjectsRepoListing listing(String projectsUrl, String bearer) {
+  /** The kill switch set, the catalogue read from {@code gitHostUrl}. */
+  private HttpProjectsRepoListing listing(String gitHostUrl, String bearer) {
     HttpProjectsRepoListing listing = new HttpProjectsRepoListing();
-    listing.projectsUrl = Optional.of(projectsUrl);
+    listing.projectsUrl = Optional.of("https://projects.qits.example.test");
+    listing.gitHostUrl = gitHostUrl;
     listing.objectMapper = new ObjectMapper();
     listing.gitHostBearer = () -> Optional.ofNullable(bearer);
     listing.clients = QitsHttpClients.of(OpenTelemetry.noop(), null);

@@ -15,9 +15,14 @@ public final class ProjectsClients {
 
   private ProjectsClients() {}
 
-  public static HttpProjectsRepoListing repoListing(String projectsUrl, String bearer) {
+  /**
+   * The catalogue read from the githost at {@code gitHostUrl} (qits-3387), with the kill switch
+   * {@code qits.ci.projects-url} set.
+   */
+  public static HttpProjectsRepoListing repoListing(String gitHostUrl, String bearer) {
     HttpProjectsRepoListing listing = new HttpProjectsRepoListing();
-    listing.projectsUrl = Optional.of(projectsUrl);
+    listing.projectsUrl = Optional.of("https://projects.qits.example.test");
+    listing.gitHostUrl = gitHostUrl;
     listing.objectMapper = new ObjectMapper();
     listing.gitHostBearer = () -> Optional.ofNullable(bearer);
     listing.clients = QitsHttpClients.of(OpenTelemetry.noop(), null);
@@ -26,8 +31,8 @@ public final class ProjectsClients {
   }
 
   /** {@link #repoListing(String, String)} with a bearer every pact row may present. */
-  public static HttpProjectsRepoListing repoListing(String projectsUrl) {
-    return repoListing(projectsUrl, "machine-token");
+  public static HttpProjectsRepoListing repoListing(String gitHostUrl) {
+    return repoListing(gitHostUrl, "machine-token");
   }
 
   public static HttpProjectsReleaseRequestListing releaseRequestListing(

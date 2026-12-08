@@ -61,15 +61,16 @@ import org.jose4j.jwk.RsaJsonWebKey;
  * <p>The providers and their calls:
  *
  * <ul>
- *   <li><b>qits-projects</b>: the repository catalogue, {@code GET /projects/api/repositories}
- *       ({@code projects/HttpProjectsRepoListing}); and a repository's release requests, {@code GET
+ *   <li><b>qits-projects</b>: a repository's release requests, {@code GET
  *       /projects/api/repositories/{repoId}/release-requests} ({@code
  *       projects/HttpProjectsReleaseRequestListing}), which the pact parity check reads for its
  *       counterpart's open folds (qits-2604); and the project list, {@code GET
  *       /projects/api/projects} ({@code projects/HttpProjectListing}), whose slugs the build and
  *       release events name a project by (qits-2950).
- *   <li><b>qits-githost</b>: the storage listing {@code GET /git} ({@code
- *       githost/HttpGitHostRepoListing}, read only while qits-projects is not configured), and the
+ *   <li><b>qits-githost</b>: the repository catalogue, {@code GET /githost/api/repository-records}
+ *       ({@code projects/HttpProjectsRepoListing}, qits-3387); the storage listing {@code GET /git}
+ *       ({@code githost/HttpGitHostRepoListing}, read only while {@code qits.ci.projects-url} is not
+ *       set), and the
  *       content reads of {@code githost/HttpGitConfigSource}: a commit's root tree (is the commit
  *       still held?), the {@code .config/qits} tree (which triggers does a repository declare?) and a
  *       file's blob ({@code release.yml}, a trigger file); and a commit's changes against another
@@ -288,21 +289,6 @@ final class PeerContracts {
     List<Bound> rows = new ArrayList<>();
 
     // --- qits-projects ------------------------------------------------------------------------
-    for (Trigger trigger : List.of(CANDIDATES)) {
-      rows.add(
-          new Bound(
-              PROJECTS,
-              GoldenInteraction.of(trigger, "a project with 3 repositories", "listRepositories")
-                  .consumes("repositories[].id", "repositories[].projectId", "repositories[].name"),
-              HttpProjectsRepoListing.class,
-              "repositories",
-              (url, recorded) -> {
-                List<CiRepoRef> refs = ProjectsClients.repoListing(url).repositories();
-                assertFalse(refs.isEmpty(), "the catalogue's repositories are candidates");
-                refs.forEach(ref -> assertTrue(ref.named(), ref + " carries its public name"));
-              }));
-    }
-
     // The pact parity check's counterpart: its open release requests, each read at its fold
     // (qits-2604). Only the four fields the parity inputs read are consumed.
     rows.add(
@@ -361,6 +347,19 @@ final class PeerContracts {
             }));
 
     // --- qits-githost -------------------------------------------------------------------------
+    // The repository catalogue, the githost's rows since it owns repositories (qits-3387).
+    rows.add(
+        new Bound(
+            GITHOST,
+            GoldenInteraction.of(CANDIDATES, "a project with repository rows", "listRepositoryRecords")
+                .consumes("repositories[].id", "repositories[].projectId", "repositories[].name"),
+            HttpProjectsRepoListing.class,
+            "repositories",
+            (url, recorded) -> {
+              List<CiRepoRef> refs = ProjectsClients.repoListing(url).repositories();
+              assertFalse(refs.isEmpty(), "the catalogue's repositories are candidates");
+              refs.forEach(ref -> assertTrue(ref.named(), ref + " carries its public name"));
+            }));
     rows.add(
         new Bound(
             GITHOST,
