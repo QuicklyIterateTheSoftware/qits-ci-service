@@ -232,4 +232,85 @@ public class CiTriggerListingCacheTest {
     assertEquals(2, source.reads.size());
     assertEquals(0, cache.size());
   }
+
+  // --- qits-3440: a repository the host says is missing is backed off on, not asked per event ---
+
+  private static final Duration MINUTE = Duration.ofMinutes(1);
+
+  @Test
+  public void aMissingRepositoryIsNotAskedAgainUntilItsBackoffEnds() {
+    source.answers.put(X.repoId(), EventTriggerLookup.missing());
+
+    assertEquals(EventTriggerLookup.Status.MISSING, read(X).status());
+    for (int event = 0; event < 50; event++) {
+      assertEquals(EventTriggerLookup.Status.MISSING, read(X).status());
+    }
+    assertEquals(1, source.readsOf(X), "fifty events inside the backoff cost no read");
+
+    now.addAndGet(MINUTE.toNanos());
+    read(X);
+    assertEquals(2, source.readsOf(X), "the backoff ended, so the host is asked once more");
+  }
+
+  @Test
+  public void theBackoffDoublesOnEveryConsecutiveMissUpToItsCeiling() {
+    cache = new CiTriggerListingCache(source, TTL, now::get, MINUTE, Duration.ofMinutes(4));
+    source.answers.put(X.repoId(), EventTriggerLookup.missing());
+
+    read(X); // 1 min
+    now.addAndGet(MINUTE.toNanos());
+    read(X); // 2 min
+    assertEquals(2, source.readsOf(X));
+
+    now.addAndGet(MINUTE.toNanos());
+    read(X);
+    assertEquals(2, source.readsOf(X), "the second miss stands for two minutes");
+    now.addAndGet(MINUTE.toNanos());
+    read(X); // third miss: 4 min, the ceiling
+    assertEquals(3, source.readsOf(X));
+
+    now.addAndGet(Duration.ofMinutes(4).toNanos());
+    read(X); // fourth miss: still 4 min, not 8
+    now.addAndGet(Duration.ofMinutes(4).toNanos());
+    read(X);
+    assertEquals(5, source.readsOf(X), "the ceiling holds: " + source.reads);
+  }
+
+  @Test
+  public void aRefMoveOfAMissingRepositoryForgetsTheBackoffAtOnce() {
+    source.answers.put(X.repoId(), EventTriggerLookup.missing());
+    read(X);
+
+    // The repository comes into being: its push announces, and the next event reads it.
+    source.answers.put(X.repoId(), head("a".repeat(40)));
+    cache.invalidate(X.repoId());
+
+    assertEquals(EventTriggerLookup.Status.FOUND, read(X).status());
+    assertEquals(2, source.readsOf(X));
+  }
+
+  @Test
+  public void anyOtherAnswerClearsTheBackoff() {
+    source.answers.put(X.repoId(), EventTriggerLookup.missing());
+    read(X);
+    now.addAndGet(MINUTE.toNanos());
+    source.answers.put(X.repoId(), EventTriggerLookup.unreachable());
+    read(X);
+
+    // Back to missing: a fresh first miss of one minute, not a doubled one.
+    source.answers.put(X.repoId(), EventTriggerLookup.missing());
+    read(X);
+    now.addAndGet(MINUTE.toNanos());
+    read(X);
+    assertEquals(4, source.readsOf(X), source.reads.toString());
+  }
+
+  @Test
+  public void aMissingRepositoryDoesNotHoldBackAnother() {
+    source.answers.put(X.repoId(), EventTriggerLookup.missing());
+    read(X);
+    read(Y);
+    read(Y);
+    assertEquals(1, source.readsOf(Y), "Y is cached as a listing, unaffected by X's backoff");
+  }
 }

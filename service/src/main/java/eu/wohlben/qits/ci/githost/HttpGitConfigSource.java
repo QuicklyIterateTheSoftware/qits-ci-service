@@ -54,7 +54,8 @@ import org.jboss.logging.Logger;
  *       is skipped with a warning rather than parsed as a head.
  *   <li><b>404 on a tree</b> — the rev itself does not resolve. On {@link #commitHeld} that is the
  *       whole answer; on the trigger listing it costs one more read (the root tree at the branch) to
- *       tell "this repository declares nothing" from "this repository could not be asked".
+ *       tell "this repository declares nothing" from "this repository or branch does not exist",
+ *       which is {@code MISSING} and backed off on by {@code CiTriggerListingCache}.
  *   <li><b>anything else</b> — the host could not answer, so nothing is recorded. A read failure
  *       must not invent a gate.
  * </ul>
@@ -308,7 +309,9 @@ public class HttpGitConfigSource implements CiConfigSource {
       return EventTriggerLookup.found(root.commitSha(), List.of());
     }
     LOG.debugf("ci could not resolve %s in %s: HTTP %d", branch, repoId, root.status());
-    return EventTriggerLookup.unreachable();
+    // A 404 on the branch itself is the host's answer that the repository or the branch does not
+    // exist — MISSING, which the listing cache backs off on (qits-3440); anything else is a blip.
+    return root.notFound() ? EventTriggerLookup.missing() : EventTriggerLookup.unreachable();
   }
 
   /** The {@code name}s of a tree listing's entries, or none when the body is not that shape. */

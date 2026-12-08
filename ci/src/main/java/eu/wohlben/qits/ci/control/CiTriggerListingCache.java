@@ -82,10 +82,22 @@ import org.jboss.logging.Logger;
  * lose the race to an invalidation landing between the two, and a stamp compared at read time
  * cannot.
  *
- * <p><b>Only a {@link EventTriggerLookup.Status#FOUND} is cached.</b> An {@code UNREACHABLE} says
- * nothing about the repository — the host was down, the repository is gone, it has no {@code main}
- * — and remembering it would turn a git-host blip into a repository that answers nothing for a
- * whole TTL. Such a candidate is asked again on the next event, exactly as before.
+ * <p><b>A {@link EventTriggerLookup.Status#FOUND} is cached; an {@code UNREACHABLE} never is.</b>
+ * An {@code UNREACHABLE} says nothing about the repository — the host was down or answered
+ * something that is not an answer — and remembering it would turn a git-host blip into a repository
+ * that answers nothing for a whole TTL. Such a candidate is asked again on the next event.
+ *
+ * <h2>A MISSING answer is backed off on (qits-3440)</h2>
+ *
+ * <p>{@link EventTriggerLookup.Status#MISSING} is the host's own 404 for the branch: the repository
+ * is gone or has no {@code main}. The candidate set is "every repository ci has ever heard of", so a
+ * retired repository is asked on every event, two reads each — which, before this, was about a
+ * thousand 404s a minute against qits-githost for fifteen retired repositories. So a MISSING answer
+ * is remembered for {@link #missingBackoff}, doubling on every consecutive MISSING up to {@link
+ * #missingBackoffMax}. The same stamps guard it as guard a listing: any ref move of the repository
+ * — the push that creates it, or its {@code main} — forgets the backoff at once, so a repository
+ * that comes into existence is read on its first announcement rather than after the backoff ends.
+ * Any other answer clears it.
  *
  * <p>Memory is bounded by what the engine asks for — one entry per candidate per scope — and a
  * store sweeps expired entries, so a repository that stopped being a candidate does not keep its
@@ -121,6 +133,14 @@ public class CiTriggerListingCache {
   /** The config's value, and whatever a test armed after that. */
   private volatile Duration ttl;
 
+  /** How long a first MISSING answer is believed before the host is asked again (qits-3440). */
+  @ConfigProperty(name = "qits.ci.trigger-listing-cache.missing-backoff", defaultValue = "1M")
+  Duration missingBackoff = Duration.ofMinutes(1);
+
+  /** The ceiling the doubling backoff stops at. */
+  @ConfigProperty(name = "qits.ci.trigger-listing-cache.missing-backoff-max", defaultValue = "1H")
+  Duration missingBackoffMax = Duration.ofHours(1);
+
   /**
    * The monotonic clock entries are aged by. {@link System#nanoTime} in production; a test swaps it
    * through {@link #clock} so expiry is a statement rather than a sleep.
@@ -128,6 +148,9 @@ public class CiTriggerListingCache {
   private volatile LongSupplier nanoClock = System::nanoTime;
 
   private final Map<Key, Entry> entries = new ConcurrentHashMap<>();
+
+  /** The repositories the host last answered MISSING for, and until when that answer stands. */
+  private final Map<Key, Miss> misses = new ConcurrentHashMap<>();
 
   /** Per-repository invalidation counter. Grows by one key per repository ever invalidated. */
   private final Map<String, AtomicLong> generations = new ConcurrentHashMap<>();
@@ -143,6 +166,18 @@ public class CiTriggerListingCache {
     this.configSource = configSource;
     this.ttl = ttl;
     this.nanoClock = nanoClock;
+  }
+
+  /** The same, with a chosen MISSING backoff and ceiling. */
+  CiTriggerListingCache(
+      CiConfigSource configSource,
+      Duration ttl,
+      LongSupplier nanoClock,
+      Duration missingBackoff,
+      Duration missingBackoffMax) {
+    this(configSource, ttl, nanoClock);
+    this.missingBackoff = missingBackoff;
+    this.missingBackoffMax = missingBackoffMax;
   }
 
   @PostConstruct
@@ -186,6 +221,14 @@ public class CiTriggerListingCache {
       }
       entries.remove(key, cached);
     }
+    Miss missed = misses.get(key);
+    boolean missStands =
+        missed != null
+            && missed.generation() == generation(repoId)
+            && missed.epoch() == epoch.get();
+    if (missStands && now < missed.untilNanos()) {
+      return EventTriggerLookup.missing();
+    }
     // Stamped BEFORE the read: an invalidation landing while the host is being asked makes the
     // answer stale, and the stamp is what says so — see the class javadoc.
     long generation = generation(repoId);
@@ -197,6 +240,19 @@ public class CiTriggerListingCache {
         entries.put(key, fresh);
         evictExpired(now, ttlNanos);
       }
+    }
+    if (lookup.status() == EventTriggerLookup.Status.MISSING) {
+      int consecutive = missStands ? missed.consecutive() + 1 : 1;
+      if (generation == generation(repoId) && epochAtRead == epoch.get()) {
+        misses.put(
+            key,
+            new Miss(now + backoffNanos(consecutive), consecutive, generation, epochAtRead));
+        LOG.debugf(
+            "%s@%s is missing on the git host — not asking again for %ds",
+            repo.display(), branch, backoffNanos(consecutive) / 1_000_000_000L);
+      }
+    } else if (missed != null) {
+      misses.remove(key, missed);
     }
     return lookup;
   }
@@ -212,6 +268,7 @@ public class CiTriggerListingCache {
     }
     generations.computeIfAbsent(repoId, id -> new AtomicLong()).incrementAndGet();
     entries.keySet().removeIf(key -> key.repoId().equals(repoId));
+    misses.keySet().removeIf(key -> key.repoId().equals(repoId));
     LOG.debugf("Trigger listings of %s forgotten: its refs moved", repoId);
   }
 
@@ -219,6 +276,7 @@ public class CiTriggerListingCache {
   public void invalidateAll() {
     epoch.incrementAndGet();
     entries.clear();
+    misses.clear();
     LOG.debug("All trigger listings forgotten");
   }
 
@@ -240,7 +298,25 @@ public class CiTriggerListingCache {
     entries.values().removeIf(entry -> now - entry.readAtNanos() >= ttlNanos);
   }
 
+  /**
+   * The backoff after {@code consecutive} MISSING answers in a row: {@link #missingBackoff}
+   * doubled for each one past the first, never past {@link #missingBackoffMax}.
+   */
+  long backoffNanos(int consecutive) {
+    long base = Math.max(0L, missingBackoff.toNanos());
+    if (base == 0L) {
+      return 0L;
+    }
+    long max = Math.max(base, missingBackoffMax.toNanos());
+    int doublings = Math.min(Math.max(consecutive - 1, 0), 30);
+    long backoff = base << doublings;
+    return backoff <= 0 || backoff > max || (backoff >> doublings) != base ? max : backoff;
+  }
+
   private record Key(String repoId, String branch, CiTriggerScope scope) {}
+
+  /** A MISSING answer: until when it stands, how many in a row, and the stamps it was read under. */
+  private record Miss(long untilNanos, int consecutive, long generation, long epoch) {}
 
   /**
    * One cached listing, aged from when its read STARTED — so an entry never outlives the TTL

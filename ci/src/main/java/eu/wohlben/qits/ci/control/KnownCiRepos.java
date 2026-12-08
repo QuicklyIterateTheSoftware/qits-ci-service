@@ -1,6 +1,7 @@
 package eu.wohlben.qits.ci.control;
 
 import eu.wohlben.qits.ci.persistence.CiRunRepository;
+import eu.wohlben.qits.ci.persistence.CiRunRepository.RepoCoordinate;
 import eu.wohlben.qits.db.DbRetry;
 import io.quarkus.arc.DefaultBean;
 import io.quarkus.narayana.jta.QuarkusTransaction;
@@ -8,7 +9,8 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.time.Duration;
 import java.util.List;
-import java.util.TreeSet;
+import java.util.Map;
+import java.util.TreeMap;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
@@ -56,22 +58,31 @@ public class KnownCiRepos implements CiCandidateRepos {
    * doomed.
    */
   /**
-   * <b>Id-addressed by construction.</b> A run row records the storage id and, since the identity
-   * campaign, the name pair beside it — but this listing is {@code select distinct repo_id}, so what
-   * it can answer is ids. The names come from the platform's own catalogue ({@link
-   * CiRepositoryListing}); this half is what still answers when that catalogue cannot be read, and an
-   * id-addressed read is exactly what qits-ci did before names existed.
+   * <b>Name-addressed wherever the row can say the name</b> (qits-3440). A run row records the
+   * storage id and, since the identity campaign, the {@code (projectId, repoName)} pair beside it.
+   * This listing used to be {@code select distinct repo_id}, so a repository the catalogue no longer
+   * lists — retired, or not answered this time — came back as a bare id and was read {@code
+   * /git/<uuid>/tree/main}, a route the git host does not serve: two 404s per candidate per event,
+   * about a thousand a minute platform-wide. Now the pair travels, and only a row from before names
+   * existed is still read by id. Where one repository has rows both with and without the pair, the
+   * named one wins.
    */
   @Override
   public List<CiRepoRef> candidates() {
-    return new TreeSet<>(
-            DbRetry.call(
-                "known ci repository listing",
-                () -> QuarkusTransaction.requiringNew().call(() -> runs.distinctRepoIds()),
-                retryDeadline()))
-        .stream()
-        .map(CiRepoRef::of)
-        .toList();
+    List<RepoCoordinate> rows =
+        DbRetry.call(
+            "known ci repository listing",
+            () -> QuarkusTransaction.requiringNew().call(() -> runs.distinctRepoCoordinates()),
+            retryDeadline());
+    Map<String, CiRepoRef> byId = new TreeMap<>();
+    for (RepoCoordinate row : rows) {
+      if (row.repoId() == null || row.repoId().isBlank()) {
+        continue;
+      }
+      CiRepoRef ref = CiRepoRef.of(row.repoId(), row.projectId(), row.repoName());
+      byId.merge(ref.repoId(), ref, (existing, arriving) -> existing.named() ? existing : arriving);
+    }
+    return List.copyOf(byId.values());
   }
 
   /**

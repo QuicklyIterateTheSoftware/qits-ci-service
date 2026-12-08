@@ -412,16 +412,18 @@ public class HttpGitConfigSourceTest {
   }
 
   @Test
-  public void anUnknownRepositoryOrBranchIsUnreachableRatherThanEmpty() throws Exception {
+  public void anUnknownRepositoryOrBranchIsMissingRatherThanEmpty() throws Exception {
     // Told apart from "declares no trigger", because the two mean different things to the engine:
-    // one is a repository with nothing to say, the other is a repository ci could not ask.
+    // one is a repository with nothing to say, the other is a repository ci could not ask. And told
+    // apart from a blip (qits-3440): the host's 404 for the branch is an answer, which the listing
+    // cache backs off on rather than asking again on every event.
     String repoId = "repo-other-branch";
     seed(repoId, "steps: []\n");
     assertEquals(
-        EventTriggerLookup.Status.UNREACHABLE,
+        EventTriggerLookup.Status.MISSING,
         source.readEventTriggers(id(repoId), "no-such-branch").status());
     assertEquals(
-        EventTriggerLookup.Status.UNREACHABLE,
+        EventTriggerLookup.Status.MISSING,
         source.readEventTriggers(id("no-such-repo"), BRANCH).status());
   }
 
