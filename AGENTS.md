@@ -215,6 +215,12 @@ never `--max-time`), so the host's 180s is the only total bound. And the daemon 
 version on the target's `/caches/ci-daemon` volume when it is mounted writable, keyed by the
 lease's `$QITS_CI_DAEMON_VERSION`, so a target downloads each version once; it still runs from
 `/tmp`. `CiDaemonBootstrapFetchTest` runs the miss, the hit, no volume and a slow stream.
+Every lease can write that volume, so a file name is no proof (qits-3425): each lease is also sent
+`$QITS_CI_DAEMON_SHA256` and `$QITS_ARTIFACTS_CLI_SHA256`, the 64-hex digests of the two binaries
+at exactly the versions it is sent, which `CiLeases.digestsFor` asks of the daemons store
+(`registry/HttpDaemonDigests`: `HEAD /artifacts/daemons/<name>/<version>`, `Docker-Content-Digest`
+read strictly, successes memoized per process). Both keys are always present and empty when
+unresolved; a failed lookup never stops a lease.
 
 **The bootstrap is also the only way to hand the slot a FILE.** The spec has no file field and
 qits-ci shares no volume with the slot, so a file can only be a value the container writes for

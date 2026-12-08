@@ -31,6 +31,7 @@ import eu.wohlben.qits.ci.projects.HttpProjectsReleaseRequestListing;
 import eu.wohlben.qits.ci.projects.HttpProjectsRepoListing;
 import eu.wohlben.qits.ci.projects.ProjectsClients;
 import eu.wohlben.qits.ci.registry.HttpArtifactPresence;
+import eu.wohlben.qits.ci.registry.HttpDaemonDigests;
 import eu.wohlben.qits.ci.registry.HttpImagePins;
 import eu.wohlben.qits.ci.registry.RegistryClients;
 import eu.wohlben.qits.pact.consumer.ConsumerPact;
@@ -45,6 +46,7 @@ import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.jose4j.jwk.JsonWebKey;
 import org.jose4j.jwk.JsonWebKeySet;
@@ -74,7 +76,8 @@ import org.jose4j.jwk.RsaJsonWebKey;
  *       ({@code githost/HttpGitHostChanges}), which a screenshot record's read checks.
  *   <li><b>qits-artifacts</b>: a step image's digest, {@code HEAD /v2/<name>/manifests/<tag>}
  *       ({@code registry/HttpImagePins}); a release artifact's presence and newest version ({@code
- *       registry/HttpArtifactPresence}).
+ *       registry/HttpArtifactPresence}); and a daemon binary's digest, {@code HEAD
+ *       /artifacts/daemons/<name>/<version>} ({@code registry/HttpDaemonDigests}, qits-3425).
  *   <li><b>qits-idp</b>: commissioned clients and tokens ({@code idp/IdpCommissioner}, Basic auth as
  *       qits-ci's own client), the client-credentials token mint quarkus-oidc-client makes for
  *       the {@code qits} client ({@code githost/IdpGitHostBearer}), and the two reads the
@@ -699,6 +702,34 @@ final class PeerContracts {
                               + recorded.params().get("tag"));
               assertEquals(CiStepImagePins.Status.PINNED, pin.status(), pin.detail());
             }));
+
+    // A lease's two cached binaries are checked against the digest the platform names (qits-3425):
+    // the daemons store's HEAD, its Docker-Content-Digest read strictly, a 404 unresolved.
+    Trigger leaseDigests = Trigger.schedule("CiLeases.ask (the digests of a lease's cached binaries)");
+    rows.add(
+        new Bound(
+            ARTIFACTS,
+            GoldenInteraction.of(leaseDigests, "the qits CLI published as a daemon", "headDaemon")
+                .readsHeader("Docker-Content-Digest"),
+            HttpDaemonDigests.class,
+            "sha256",
+            (url, recorded) ->
+                assertEquals(
+                    Optional.of(
+                        recorded.responseHeader("Docker-Content-Digest").substring("sha256:".length())),
+                    RegistryClients.daemonDigests(url)
+                        .sha256(recorded.params().get("daemon"), recorded.params().get("version")))));
+    rows.add(
+        new Bound(
+            ARTIFACTS,
+            GoldenInteraction.of(leaseDigests, "a daemon nothing has published", "headDaemon"),
+            HttpDaemonDigests.class,
+            "sha256",
+            (url, recorded) ->
+                assertEquals(
+                    Optional.empty(),
+                    RegistryClients.daemonDigests(url)
+                        .sha256(recorded.params().get("daemon"), recorded.params().get("version")))));
 
     // --- qits-idp -----------------------------------------------------------------------------
     // Each commission sends the body qits-ci's own callers send, so each binds the state qits-idp

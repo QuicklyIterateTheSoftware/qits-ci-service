@@ -58,6 +58,20 @@ public final class CiSlotSpecs {
       Integer oomScoreAdj) {}
 
   /**
+   * The SHA-256 of the two binaries a lease caches on its target's shared {@code /caches/ci-daemon}
+   * volume (qits-3425), each 64 lowercase hex or {@code ""} when it could not be resolved: the
+   * {@code qits-ci-daemon} at the version {@code QITS_CI_DAEMON_VERSION} names, and the qits CLI
+   * package at the version {@code QITS_ARTIFACTS_CLI_VERSION} names. Any lease can write that
+   * volume, so a cached file is checked against a digest the platform names, never trusted by its
+   * name. Resolved by the caller ({@link CiLeases#digestsFor}), so {@link #compose} stays pure.
+   */
+  public record Digests(String daemonSha256, String cliSha256) {
+
+    /** Neither resolved: both keys are sent, empty. */
+    public static final Digests NONE = new Digests("", "");
+  }
+
+  /**
    * The run a lease is for. {@code daemonId} is the run's one launch id, {@code daemonBinaryPath} the
    * run-pinned binary's path ({@code CiSlotSettings.resolveBinaryUrl}), {@code image} the run's
    * pinned ci-slot reference, and {@code env} the run-scoped extras ({@code QITS_EVENT_*} and
@@ -83,7 +97,20 @@ public final class CiSlotSpecs {
       CiSlotAddresses.Plane plane,
       LeaseRun run,
       IdpCommissioner.CommissionedToken token) {
-    return compose(settings, plane, run, token, Optional.empty());
+    return compose(settings, plane, run, token, Optional.empty(), Digests.NONE);
+  }
+
+  /**
+   * {@link #compose(Settings, CiSlotAddresses.Plane, LeaseRun, IdpCommissioner.CommissionedToken,
+   * Optional, Digests)} with no digest resolved — both {@code *_SHA256} keys sent empty.
+   */
+  public static SystemLeases.LeaseSpec compose(
+      Settings settings,
+      CiSlotAddresses.Plane plane,
+      LeaseRun run,
+      IdpCommissioner.CommissionedToken token,
+      Optional<Map.Entry<String, String>> trustAnchors) {
+    return compose(settings, plane, run, token, trustAnchors, Digests.NONE);
   }
 
   /**
@@ -107,14 +134,21 @@ public final class CiSlotSpecs {
    * {@code QITS_EVENT_NAME}/{@code QITS_EVENT_PAYLOAD}/{@code QITS_VERSION} ({@code
    * CiRunService#runEnv}), so there is no attacker-chosen key there to shadow it with — the ordering
    * is for readability, not for a guard this key does not need.
+   *
+   * <p>{@code digests} (qits-3425) are the caller's read too, for the same reason: {@code
+   * QITS_CI_DAEMON_SHA256} and {@code QITS_ARTIFACTS_CLI_SHA256} ride directly after the version
+   * each one is the digest of, always present, empty when unresolved. Neither is in {@link
+   * #runEnv}: a held slot's binaries are already running, so a {@code Continue} has nothing to check.
    */
   public static SystemLeases.LeaseSpec compose(
       Settings settings,
       CiSlotAddresses.Plane plane,
       LeaseRun run,
       IdpCommissioner.CommissionedToken token,
-      Optional<Map.Entry<String, String>> trustAnchors) {
+      Optional<Map.Entry<String, String>> trustAnchors,
+      Digests digests) {
     Objects.requireNonNull(token, "a lease is never composed without its run's token");
+    Digests sha256 = digests == null ? Digests.NONE : digests;
     // The run-scoped keys, from the one place a Continue's env is made too (epic qits-732), so the
     // two can never drift; laid in at their own positions below. QITS_CI_SHA is the worktree's
     // commit, which for a release-request automation is its fold rather than the recorded main
@@ -128,6 +162,9 @@ public final class CiSlotSpecs {
     env.put("QITS_CI_DAEMON_BINARY_URL", plane.daemonBinaryUrl(run.daemonBinaryPath()));
     // The version that path ends with: BOOTSTRAP keys the target's daemon cache by it (qits-1809).
     env.put("QITS_CI_DAEMON_VERSION", daemonVersionOf(run.daemonBinaryPath()));
+    // What that version's bytes hash to (qits-3425): the target's daemon cache is a volume every
+    // lease can write, so the cached binary is checked against this. Empty when unresolved.
+    env.put("QITS_CI_DAEMON_SHA256", value(sha256.daemonSha256()));
     env.put("QITS_CI_REPOSITORY_URL", cloneUrl(plane.gitBaseUrl(), run.repo()));
     env.put("QITS_CI_BRANCH", runScoped.get("QITS_CI_BRANCH"));
     env.put("QITS_CI_SHA", runScoped.get("QITS_CI_SHA"));
@@ -160,6 +197,9 @@ public final class CiSlotSpecs {
     env.put("QITS_IMAGE_REPOSITORY", value(settings.artifactsImageRepository()));
     env.put("QITS_ARTIFACTS_CLI_PACKAGE", value(settings.artifactsCliPackage()).trim());
     env.put("QITS_ARTIFACTS_CLI_VERSION", value(settings.artifactsCliVersion()));
+    // The CLI's digest at that version, for the same shared cache (qits-3425); empty when the
+    // package is off or the digest unresolved.
+    env.put("QITS_ARTIFACTS_CLI_SHA256", value(sha256.cliSha256()));
     env.put("QITS_WORKSPACES_URL", plane.workspacesUrl());
     // THE RUN'S CREDENTIAL, and the only one: its ci-run token, minted when the run was accepted and
     // deleted when it closes (CiLeases). BOOTSTRAP turns it into a git helper, a publish command,

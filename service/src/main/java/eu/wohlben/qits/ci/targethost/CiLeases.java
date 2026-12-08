@@ -1,5 +1,6 @@
 package eu.wohlben.qits.ci.targethost;
 
+import eu.wohlben.qits.ci.control.CiDaemonDigests;
 import eu.wohlben.qits.ci.control.CiRunOrdering;
 import eu.wohlben.qits.ci.control.CiRunService;
 import eu.wohlben.qits.ci.control.CiSlot;
@@ -9,6 +10,7 @@ import eu.wohlben.qits.ci.entity.CiRunStatus;
 import eu.wohlben.qits.ci.entity.StepImages;
 import eu.wohlben.qits.ci.idp.IdpCommissioner;
 import eu.wohlben.qits.ci.idp.RunCommissions;
+import eu.wohlben.qits.cidaemon.protocol.CiDaemonBinary;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.annotation.PreDestroy;
@@ -150,6 +152,13 @@ public class CiLeases {
    */
   @Inject eu.wohlben.qits.trust.TrustAnchors trustAnchors;
 
+  /**
+   * The digests of the daemon and the CLI a lease caches on its target's shared volume (qits-3425),
+   * read once per lease asked, like {@link #trustAnchors}. Never throws; a version once resolved is
+   * remembered by the adapter, so this costs a request only for a version no lease has asked yet.
+   */
+  @Inject CiDaemonDigests digests;
+
   /** One run's lease and the launch its daemon names. */
   public record Launch(UUID leaseId, String daemonId, String tokenSubject) {}
 
@@ -245,21 +254,25 @@ public class CiLeases {
     }
     String version = settings.daemonVersion();
     String daemonId = daemons.registerLaunch(runId, token.subject());
+    CiSlotSpecs.Settings slot = settings.settings();
+    CiSlotSpecs.LeaseRun leaseRun =
+        new CiSlotSpecs.LeaseRun(
+            runId,
+            CiRunService.repoRefOf(row),
+            row.branch,
+            row.commitSha,
+            daemonId,
+            settings.resolveBinaryUrl(version),
+            slotImageOf(row),
+            CiRunService.runEnv(candidate.get().request()));
     SystemLeases.LeaseSpec spec =
         CiSlotSpecs.compose(
-            settings.settings(),
+            slot,
             plane.get(),
-            new CiSlotSpecs.LeaseRun(
-                runId,
-                CiRunService.repoRefOf(row),
-                row.branch,
-                row.commitSha,
-                daemonId,
-                settings.resolveBinaryUrl(version),
-                slotImageOf(row),
-                CiRunService.runEnv(candidate.get().request())),
+            leaseRun,
             token,
-            trustAnchors.envEntry());
+            trustAnchors.envEntry(),
+            digestsFor(digests, slot, leaseRun));
     SystemLeases.LeaseView lease;
     try {
       lease =
@@ -301,6 +314,41 @@ public class CiLeases {
         "CI run %s asked lease %s (priority %d, %s)",
         runId, lease.id(), CiRunOrdering.leasePriority(row), spec.image());
     observe(lease);
+  }
+
+  /**
+   * The two digests a lease is told (qits-3425), each looked up at exactly the version the spec
+   * sends: the daemon at the version its binary path ends with ({@link
+   * CiSlotSpecs#daemonVersionOf}, which carries {@code qits.ci.daemon-version-override}), the CLI
+   * at {@link CiSlotSpecs.Settings#artifactsCliVersion} (which carries {@code
+   * qits.ci.artifacts-cli-version-override}) under the package the lease downloads, {@code
+   * /artifacts/daemons/<package>/<version>}. A blank package is the CLI's off state: no lookup, and
+   * the key goes empty. A lookup that throws despite its contract costs only its digest.
+   */
+  static CiSlotSpecs.Digests digestsFor(
+      CiDaemonDigests port, CiSlotSpecs.Settings settings, CiSlotSpecs.LeaseRun run) {
+    String daemonVersion = CiSlotSpecs.daemonVersionOf(run.daemonBinaryPath());
+    String daemon =
+        daemonVersion.isEmpty() ? "" : lookup(port, CiDaemonBinary.DAEMON_NAME, daemonVersion);
+    String cliPackage =
+        settings.artifactsCliPackage() == null ? "" : settings.artifactsCliPackage().trim();
+    String cliVersion =
+        settings.artifactsCliVersion() == null ? "" : settings.artifactsCliVersion();
+    String cli =
+        cliPackage.isEmpty() || cliVersion.isEmpty() ? "" : lookup(port, cliPackage, cliVersion);
+    return new CiSlotSpecs.Digests(daemon, cli);
+  }
+
+  private static String lookup(CiDaemonDigests port, String name, String version) {
+    if (port == null) {
+      return "";
+    }
+    try {
+      return port.sha256(name, version).orElse("");
+    } catch (RuntimeException e) {
+      LOG.warnf(e, "no digest for daemon %s/%s", name, version);
+      return "";
+    }
   }
 
   /**

@@ -40,6 +40,7 @@ class CiSlotSpecsTest {
             "QITS_CI_DAEMON_URL=wss://ci.qits.example.org/ci/daemon",
             "QITS_CI_DAEMON_BINARY_URL=https://registry.qits.example.org/artifacts/daemons/qits-ci-daemon/2026.927.1",
             "QITS_CI_DAEMON_VERSION=2026.927.1",
+            "QITS_CI_DAEMON_SHA256=",
             "QITS_CI_REPOSITORY_URL=https://githost.qits.example.org/git/qits/qits-ci-service",
             "QITS_CI_BRANCH=main",
             "QITS_CI_SHA=cafebabecafebabecafebabecafebabecafebabe",
@@ -60,6 +61,7 @@ class CiSlotSpecsTest {
             "QITS_IMAGE_REPOSITORY=qits",
             "QITS_ARTIFACTS_CLI_PACKAGE=qits-platform-access-cli",
             "QITS_ARTIFACTS_CLI_VERSION=" + PlatformAccessCliBinary.VERSION,
+            "QITS_ARTIFACTS_CLI_SHA256=",
             "QITS_WORKSPACES_URL=https://workspaces.qits.example.org",
             "QITS_TOKEN=" + SlotFixtures.TOKEN,
             "QITS_TOKEN_SUBJECT=" + SlotFixtures.SUBJECT,
@@ -96,6 +98,124 @@ class CiSlotSpecsTest {
         "2026.1.2",
         CiSlotSpecs.daemonVersionOf(SlotFixtures.shippedSettings().resolveBinaryUrl("2026.1.2")));
     assertEquals("", CiSlotSpecs.daemonVersionOf(null));
+  }
+
+  // --- the cached binaries' digests (qits-3425) ---------------------------------------------------
+
+  private static final String DAEMON_HEX = "d".repeat(64);
+
+  private static final String CLI_HEX = "c".repeat(64);
+
+  /**
+   * Each digest rides directly after the version it is the digest of, so the bootstrap reads a
+   * pair; unresolved, the key is still sent, empty (the whole-spec case above).
+   */
+  @Test
+  void eachDigestRidesDirectlyAfterItsVersion() {
+    List<String> lines =
+        SlotFixtures.entries(
+            CiSlotSpecs.compose(
+                    SlotFixtures.shippedSettings().settings(),
+                    SlotFixtures.plane(),
+                    SlotFixtures.sampleRun(),
+                    SlotFixtures.token(),
+                    java.util.Optional.empty(),
+                    new CiSlotSpecs.Digests(DAEMON_HEX, CLI_HEX))
+                .env());
+    int daemon = lines.indexOf("QITS_CI_DAEMON_VERSION=2026.927.1");
+    assertEquals("QITS_CI_DAEMON_SHA256=" + DAEMON_HEX, lines.get(daemon + 1));
+    int cli = lines.indexOf("QITS_ARTIFACTS_CLI_VERSION=" + PlatformAccessCliBinary.VERSION);
+    assertEquals("QITS_ARTIFACTS_CLI_SHA256=" + CLI_HEX, lines.get(cli + 1));
+
+    Map<String, String> unresolved = SlotFixtures.compose().env();
+    assertEquals("", unresolved.get("QITS_CI_DAEMON_SHA256"));
+    assertEquals("", unresolved.get("QITS_ARTIFACTS_CLI_SHA256"));
+  }
+
+  /**
+   * The digest sent is the one of the version sent, overrides included: the daemon is looked up at
+   * the version its binary path ends with, the CLI under its package at the override.
+   */
+  @Test
+  void theDigestsAreLookedUpAtTheVersionsTheLeaseIsSentOverridesIncluded() {
+    CiSlotSettings settings = SlotFixtures.shippedSettings();
+    settings.pins = new eu.wohlben.qits.ci.control.CiDaemonPins();
+    settings.pins.versionOverride = java.util.Optional.of("2026.1111.1");
+    settings.artifactsCliVersionOverride = java.util.Optional.of("2026.1112.2");
+    CiSlotSpecs.LeaseRun sample = SlotFixtures.sampleRun();
+    CiSlotSpecs.LeaseRun run =
+        new CiSlotSpecs.LeaseRun(
+            sample.runId(),
+            sample.repo(),
+            sample.branch(),
+            sample.sha(),
+            sample.daemonId(),
+            settings.resolveBinaryUrl(settings.daemonVersion()),
+            sample.image(),
+            sample.env());
+    List<String> asked = new java.util.ArrayList<>();
+    eu.wohlben.qits.ci.control.CiDaemonDigests port =
+        (name, version) -> {
+          asked.add(name + "/" + version);
+          return java.util.Optional.of(
+              name.equals("qits-ci-daemon") && version.equals("2026.1111.1")
+                  ? DAEMON_HEX
+                  : name.equals("qits-platform-access-cli") && version.equals("2026.1112.2")
+                      ? CLI_HEX
+                      : "0".repeat(64));
+        };
+
+    CiSlotSpecs.Digests digests = CiLeases.digestsFor(port, settings.settings(), run);
+    Map<String, String> env =
+        CiSlotSpecs.compose(
+                settings.settings(),
+                SlotFixtures.plane(),
+                run,
+                SlotFixtures.token(),
+                java.util.Optional.empty(),
+                digests)
+            .env();
+
+    assertEquals(List.of("qits-ci-daemon/2026.1111.1", "qits-platform-access-cli/2026.1112.2"), asked);
+    assertEquals("2026.1111.1", env.get("QITS_CI_DAEMON_VERSION"));
+    assertEquals(DAEMON_HEX, env.get("QITS_CI_DAEMON_SHA256"));
+    assertEquals("2026.1112.2", env.get("QITS_ARTIFACTS_CLI_VERSION"));
+    assertEquals(CLI_HEX, env.get("QITS_ARTIFACTS_CLI_SHA256"));
+  }
+
+  /** The CLI's off state asks nothing for it, and a lookup that fails costs only its digest. */
+  @Test
+  void anOffCliAsksNothingAndAFailedLookupIsAnEmptyDigest() {
+    CiSlotSettings settings = SlotFixtures.shippedSettings();
+    settings.artifactsCliPackage = "  ";
+    List<String> asked = new java.util.ArrayList<>();
+    CiSlotSpecs.Digests digests =
+        CiLeases.digestsFor(
+            (name, version) -> {
+              asked.add(name);
+              throw new IllegalStateException("a port that broke its contract");
+            },
+            settings.settings(),
+            SlotFixtures.sampleRun());
+    assertEquals(List.of("qits-ci-daemon"), asked);
+    assertEquals(CiSlotSpecs.Digests.NONE, digests);
+
+    assertEquals(
+        new CiSlotSpecs.Digests("", ""),
+        CiLeases.digestsFor(
+            (name, version) -> java.util.Optional.empty(),
+            SlotFixtures.shippedSettings().settings(),
+            SlotFixtures.sampleRun()));
+  }
+
+  @Test
+  void theDigestsAreNotRunScoped() {
+    CiSlotSpecs.LeaseRun run = SlotFixtures.sampleRun();
+    Map<String, String> runEnv =
+        CiSlotSpecs.runEnv(
+            SlotFixtures.plane(), run.runId(), run.branch(), run.sha(), SlotFixtures.token());
+    assertFalse(runEnv.containsKey("QITS_CI_DAEMON_SHA256"));
+    assertFalse(runEnv.containsKey("QITS_ARTIFACTS_CLI_SHA256"));
   }
 
   @Test
