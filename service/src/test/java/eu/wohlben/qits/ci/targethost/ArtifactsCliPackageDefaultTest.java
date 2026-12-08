@@ -4,7 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import eu.wohlben.qits.platformaccess.cli.PlatformAccessCliBinary;
+import eu.wohlben.qits.ci.control.CiAutomationComposer;
 import java.io.InputStream;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.util.Properties;
 import org.junit.jupiter.api.Test;
 
@@ -36,8 +39,11 @@ public class ArtifactsCliPackageDefaultTest {
   @Test
   public void theShippedPackageDefaultIsTheCliRepositorysOwnDaemonName() throws Exception {
     Properties shipped = new Properties();
-    try (InputStream in =
-        Thread.currentThread().getContextClassLoader().getResourceAsStream(RESOURCE)) {
+    // The ci jar's own file, by a ci class's code source: qits-ingress-core (qits-3260) ships a
+    // file of the same name, and the first one on the class path need not be this module's.
+    URL ciJar = CiAutomationComposer.class.getProtectionDomain().getCodeSource().getLocation();
+    try (URLClassLoader ci = new URLClassLoader(new URL[] {ciJar}, null);
+        InputStream in = ci.getResourceAsStream(RESOURCE)) {
       assertNotNull(in, RESOURCE + " is not on the classpath — the ci jar ships it");
       shipped.load(in);
     }

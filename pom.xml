@@ -216,6 +216,10 @@
         <qits.it.excluded-groups/>
         <!-- Surefire's @{argLine} has no value unless something (jacoco/quarkus) sets it. -->
         <argLine/>
+        <!-- qits-ingress-core (qits-3260): TLS on 443 from the deployer's certificate, and the gate
+             that takes over the private edge's credential checks. Off until the deployer hands
+             over the certificate (tls: wildcard), decided at run time. -->
+        <qits.ingress-core.version>2026.1207.153532</qits.ingress-core.version>
     </properties>
 
     <dependencyManagement>
@@ -361,6 +365,26 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-platform-access-cli-binary</artifactId>
                 <version>${qits.platform-access-cli-binary.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>eu.wohlben.qits</groupId>
+                <artifactId>qits-ingress-core</artifactId>
+                <version>${qits.ingress-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>eu.wohlben.qits</groupId>
+                <artifactId>qits-pact-consumer</artifactId>
+                <version>${qits.pact-consumer.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>eu.wohlben.qits</groupId>
+                <artifactId>qits-idp-golden-masters</artifactId>
+                <version>${qits.idp-golden-masters.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>au.com.dius.pact.consumer</groupId>
+                <artifactId>junit5</artifactId>
+                <version>${pact.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

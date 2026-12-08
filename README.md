@@ -2460,6 +2460,58 @@ a repository's own listing will show.
   directory, and the process failed to boot at Flyway before anything served. What replaced it
   cannot fail that way, because there is nothing left to default to.
 
+## Direct ingress (qits-3260)
+
+`ci.qits.<domain>` is served by the private edge today. With `qits-ingress-core` the service
+takes its callers itself, so the edge can leave. Two switches, one release each:
+
+| `deployments.yml` | What happens |
+| --- | --- |
+| no `tls` key | Plain HTTP on 8080 behind the edge, no gate. |
+| `tls: wildcard` (now) | The deployer hands over the platform certificate. At run time the library turns on TLS on 443 (`certificate_reload: restart`), the gate on 8080 and 443, CORS, 421 for a TLS request to another name, and a 5 s shutdown delay. The edge still owns the name and proxies to 8080 with a bearer, which the gate accepts. |
+| `tls: wildcard` and `ingress: direct` | The cutover: qits-dns points the name at the service. Nothing changes inside it. |
+
+**The gate** accepts a `qits-platform` JWT, a `qits_tok_` (as a bearer or a Basic password,
+introspected at idp with this service's own idp client), `Basic oauth2:<JWT>` and a Basic client id
+and secret. The routes always see `Authorization: Bearer <JWT>`, so `@RolesAllowed` judges as
+before. Without a credential only `/ci/q/health/*` answers, and the paths below; anything else is
+401. If idp cannot be reached, the answer is 503. Inbound `X-Qits-*` headers are dropped unless the
+caller holds a `qits:system` JWT.
+
+**No anonymous path; session paths for swagger-ui.** `/ci/q/swagger-ui` and `/ci/q/openapi` open
+with the `qits-session` cookie alone, as the edge let them.
+
+**Blast radius.** A wrong 401 here stops every build and every release: no daemon socket opens and
+no trigger lands. qits-deployments is not affected, so a platform rollback of this service still
+works. Release it outside a build window (`update_order: stop-first`).
+
+**What the native image resolves.** A native image reads `application.properties` (and
+`META-INF/microprofile-config.properties`) at ordinal 0; the JVM build at 250. A line there for one
+of the library's keys could hold in every test and not ship. `NativeConfigResolutionTest` resolves
+the configuration the way the native image does and fails on such a line.
+
+**Every caller, proven on 8080 and 443** (`ingress/IngressCallersTest`), in the credential form its
+code sends:
+
+| Caller | Credential | What the test does |
+| --- | --- | --- |
+| Every build step's qits-ci-daemon (`/ci/daemon`) | a WebSocket with the run's `qits_tok_` in `Authorization` (a JWT behind the edge) | both forms open the socket (101); without a credential it is 401 |
+| A step's reports (`PUT /runs/{runId}/steps/{i}/reports/{kind}`) | the run's `qits_tok_` | reaches the route |
+| A step's screenshot record (`PUT`/`GET /runs/{runId}/screenshot-records/{key}`, up to 16 MiB) | the run's `qits_tok_` | an 11 MiB record reaches the route; none is 401 |
+| A step's screenshot record (`PUT|GET /runs/{runId}/screenshot-records/{key}`, up to 16 MiB) | the run's `qits_tok_` | an 11 MiB record reaches the route; none is 401 |
+| qits-bootstrap (`POST /events/trigger`, wire alias) | `qits:system` JWT; a junk bearer as its readiness probe | the trigger reaches the route; the junk bearer still gets its 401 |
+| qits-projects, qits-maintenance, qits-workspaces, qits-orchestrator | their client-credentials JWT (`qits:system`) | the run list |
+| The landing app | a person's JWT, from the landing origin | CORS preflight and the run list |
+| The `qits` CLI and its MCP service | a person's JWT; a `qits_tok_` | the run list |
+| A signed-in browser (`api-docs`) | `qits-session` cookie | swagger-ui and the API document; the API stays refused |
+| The deployer's probe | none | `/ci/q/health/ready`; everything else is 401 |
+
+The gate's idp calls are in the idp pact, made by the library's own `IdpCalls` in
+`IngressIdpPactTest`.
+
+**Revert:** delete `tls: wildcard`, or set `QITS_INGRESS_TLS_ENABLED=false` with `qits deployments
+settings set` and deploy again.
+
 ## What is deliberately *not* here
 
 The git host and everything it publishes (qits-githost), the repository and workspace contexts, and

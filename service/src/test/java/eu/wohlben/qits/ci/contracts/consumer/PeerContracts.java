@@ -108,6 +108,54 @@ final class PeerContracts {
   static final GoldenMasters GITHOST = GoldenMasters.of("qits-githost-goservice", "qits-githost");
   static final GoldenMasters ARTIFACTS = GoldenMasters.of("qits-artifacts-service", "qits-artifacts");
   static final GoldenMasters IDP = GoldenMasters.of("qits-idp-service", "qits-idp");
+
+  /** The {@link Bound#method} of the gate's rows. */
+  static final String GATE = "qits-ingress-core gate";
+
+  // --- qits-ingress-core's gate (qits-3260), made only with tls: wildcard -----------------------
+
+  /** A caller's Basic client id and secret, relayed verbatim to {@code POST /idp/token}. */
+  static final GoldenInteraction GATE_GRANT =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's gate (a Basic client id and secret)"),
+              "a service client with the system role",
+              "issueToken")
+          .header("Authorization", "{authorization}")
+          .consumes("access_token");
+
+  /** A {@code qits_tok_} value, asked about with this service's own client. */
+  static final GoldenInteraction GATE_INTROSPECT =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's gate (a qits_tok_ value)"),
+              "a commissioned token",
+              "introspectToken")
+          .header("Authorization", "{authorization}")
+          .consumes("accessToken", "expiresIn");
+
+  /** idp's refusal of a deleted token: only the status is read. */
+  static final GoldenInteraction GATE_INTROSPECT_REFUSED =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's gate (a deleted qits_tok_ value)"),
+              "a commissioned token that was deleted",
+              "introspectToken")
+          .header("Authorization", "{authorization}");
+
+  /** A browser's {@code qits-session} cookie on a session path (swagger-ui, the API document). */
+  static final GoldenInteraction GATE_SESSION =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's session gate (a session cookie)"),
+              "a signed-in person",
+              "introspectSession")
+          .header("Authorization", "{authorization}")
+          .consumes("userId", "expiresAt");
+
+  /** idp's answer for a session it does not know: only the status is read. */
+  static final GoldenInteraction GATE_SESSION_REFUSED =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's session gate (an unknown cookie)"),
+              "no session with the given token",
+              "introspectSession")
+          .header("Authorization", "{authorization}");
   static final GoldenMasters SYSTEM = GoldenMasters.of("qits-system-service", "qits-system");
 
   /** The client qits-ci commissions as in the idp's recordings: {@code test-broad}. */
@@ -180,9 +228,23 @@ final class PeerContracts {
       return new Bound(provider, row, List.of(), null, null, call);
     }
 
+    /**
+     * A call qits-ingress-core's gate makes (qits-3260), framework too but not the tenant's:
+     * {@link #method} is {@link #GATE}. {@code IngressIdpPactTest} runs it with the library's own
+     * IdpCalls.
+     */
+    static Bound gate(GoldenInteraction row) {
+      return new Bound(IDP, row, List.of(), null, GATE, null);
+    }
+
     /** Whether this is a {@link #framework} row. */
     boolean isFramework() {
       return client == null;
+    }
+
+    /** Whether this is a {@link #gate} row. */
+    boolean isGate() {
+      return client == null && GATE.equals(method);
     }
 
     /** {@code row} and then {@link #with}, in the order the call makes them. */
@@ -755,6 +817,16 @@ final class PeerContracts {
       assertNotNull(key, () -> "an RSA RS256 signing key named by the state's kid in " + keys.getJsonWebKeys());
       assertNotNull(((RsaJsonWebKey) key).getRsaPublicKey().getModulus());
     }));
+    // qits-ingress-core's gate (qits-3260), on a request that carries the credential.
+    for (GoldenInteraction gate :
+        List.of(
+            GATE_GRANT,
+            GATE_INTROSPECT,
+            GATE_INTROSPECT_REFUSED,
+            GATE_SESSION,
+            GATE_SESSION_REFUSED)) {
+      rows.add(Bound.gate(gate));
+    }
     // --- qits-system (epic qits-1481) ---------------------------------------------------------
     Trigger lease = Trigger.schedule("CiLeases.request (a queued run's lease)");
     Trigger follow = Trigger.schedule("CiLeases.reconcile");
