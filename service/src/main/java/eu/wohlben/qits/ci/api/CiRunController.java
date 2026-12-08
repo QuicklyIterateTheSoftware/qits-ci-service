@@ -229,20 +229,19 @@ public class CiRunController {
    * filter is required and validated: an unscoped listing would return every run on the instance,
    * and a missing one must say so rather than answer with an empty list.
    *
-   * <p>{@code ?limit=} is optional and bounds the answer to the newest {@code n}; absent, the
-   * listing is unbounded, so nothing that predates the parameter changes. The ordering is what makes
-   * that a total answer rather than an arbitrary sample. There is deliberately <b>no {@code
+   * <p>{@code ?limit=} is optional and bounds the answer to the newest {@code n}; absent or larger
+   * than {@link CiRunService#MAX_REPOSITORY_RUNS_LIMIT}, the answer is the newest that many
+   * (qits-3468: an unbounded listing of a long history ran qits-ci out of heap). The ordering is what
+   * makes that a total answer rather than an arbitrary sample. There is deliberately <b>no {@code
    * ?offset=} and no cursor</b>: an offset over a list that grows at the head re-shows rows under
    * concurrent inserts, and the two things anyone actually wants — the newest n, then one specific
    * run — are both already covered. A real history walk wants {@code before=<createdAt>}, and that
    * waits for a requirement.
    *
-   * <p><b>This is the one route where the step widening is paid per historical run, and the figure
-   * belongs here beside the unboundedness that causes it.</b> The rows carry {@code steps} now, and
-   * this listing is unbounded when {@code ?limit=} is absent — and the runs page deliberately
-   * re-asks without a limit once a limited answer comes back full. So an absent limit costs one
-   * indexed step read per run in the repository's whole history, plus a few dozen bytes per step on
-   * the wire. It is still the right trade, because what is carried is a step's two instants and its
+   * <p><b>This is the route where the step widening is paid per historical run.</b> The rows carry
+   * {@code steps}, and the runs page deliberately re-asks without a limit once a limited answer comes
+   * back full. So an absent limit costs the step boundaries of up to the cap's worth of runs — read
+   * in one query, without output — plus a few dozen bytes per step on the wire. It is still the right trade, because what is carried is a step's two instants and its
    * index and not its log, but anyone weighing a <em>further</em> widening of these rows should
    * weigh it against that multiplier rather than against the bounded listings'.
    *
@@ -272,7 +271,8 @@ public class CiRunController {
       // Declared as the integer it is, though it binds as a String: the document describes the
       // contract, and taking it as a String is how a bad value becomes a 400 instead of a 404.
       @Parameter(
-              description = "Return only the newest n runs; omit for all of them",
+              description =
+                  "Return only the newest n runs; omitted or above 500, the newest 500",
               schema = @Schema(type = SchemaType.INTEGER, minimum = "1"))
           @QueryParam("limit")
           String limit) {

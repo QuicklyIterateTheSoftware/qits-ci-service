@@ -4,7 +4,12 @@ import eu.wohlben.qits.ci.entity.CiStep;
 import eu.wohlben.qits.ci.entity.CiStepStatus;
 import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
 import jakarta.enterprise.context.ApplicationScoped;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalDouble;
 
 /** Panache DAO for {@link CiStep} (keyed by its String UUID row id). */
@@ -76,5 +81,45 @@ public class CiStepRepository implements PanacheRepositoryBase<CiStep, String> {
   /** A run's steps in declaration order. */
   public List<CiStep> listByRunIdOrdered(String runId) {
     return list("runId = ?1 order by stepIndex", runId);
+  }
+
+  /**
+   * The steps of several runs at once, WITHOUT their output, grouped by run in declaration order —
+   * the read behind every run listing (qits-3468).
+   *
+   * <p>{@code output} is the step's whole log: unbounded and repository-controlled, and no listing
+   * carries it. Reading full entities per run put every historical log of a repository in the heap
+   * to throw it away again, one query per run. This is one query, and the column is never selected.
+   * The rows are detached {@link CiStep} instances with {@code output} null — map them, never
+   * persist them.
+   */
+  public Map<String, List<CiStep>> listWithoutOutputByRunIds(Collection<String> runIds) {
+    Map<String, List<CiStep>> byRun = new LinkedHashMap<>();
+    if (runIds.isEmpty()) {
+      return byRun;
+    }
+    List<Object[]> rows =
+        getEntityManager()
+            .createQuery(
+                "select s.id, s.runId, s.stepIndex, s.image, s.name, s.status, s.exitCode,"
+                    + " s.startedAt, s.finishedAt from CiStep s where s.runId in ?1"
+                    + " order by s.runId, s.stepIndex",
+                Object[].class)
+            .setParameter(1, runIds)
+            .getResultList();
+    for (Object[] c : rows) {
+      CiStep step = new CiStep();
+      step.id = (String) c[0];
+      step.runId = (String) c[1];
+      step.stepIndex = (Integer) c[2];
+      step.image = (String) c[3];
+      step.name = (String) c[4];
+      step.status = (CiStepStatus) c[5];
+      step.exitCode = (Integer) c[6];
+      step.startedAt = (Instant) c[7];
+      step.finishedAt = (Instant) c[8];
+      byRun.computeIfAbsent(step.runId, id -> new ArrayList<>()).add(step);
+    }
+    return byRun;
   }
 }

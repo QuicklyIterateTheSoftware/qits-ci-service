@@ -27,6 +27,16 @@ public final class RegistryClients {
     return pins;
   }
 
+  /** {@link HttpDaemonDigests} asking {@code artifactsUrl} (qits-3425). */
+  public static HttpDaemonDigests daemonDigests(String artifactsUrl) {
+    HttpDaemonDigests digests = new HttpDaemonDigests();
+    digests.artifactsUrl = Optional.of(artifactsUrl);
+    digests.artifactsMavenRegistryUrl = "";
+    digests.clients = QitsHttpClients.of(OpenTelemetry.noop(), null);
+    digests.buildClient();
+    return digests;
+  }
+
   /** {@link HttpArtifactPresence} asking {@code artifactsUrl}. */
   public static HttpArtifactPresence presence(String artifactsUrl) {
     HttpArtifactPresence presence = new HttpArtifactPresence();

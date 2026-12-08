@@ -525,7 +525,7 @@ public class CiPipelineBoundaryTest {
     // The two boundaries the parameter can get wrong in opposite directions.
     assertEquals(3, listRuns(repoId, "3").size(), "limit exactly the row count returns them all");
     assertEquals(3, listRuns(repoId, "50").size(), "limit above the row count is not an error");
-    // Absent still means unbounded, which is what keeps every existing caller unchanged.
+    // Absent means the listing's cap (qits-3468), far above three, so all of them.
     assertEquals(3, listRuns(repoId).size());
     assertEquals(3, listRuns(repoId, "").size(), "an empty value reads as absent");
 

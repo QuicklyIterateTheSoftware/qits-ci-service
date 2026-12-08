@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -92,6 +93,8 @@ class CiLeasesTest {
     // No trust bundle held, the shipped "disabled or not yet polled" case — anchorsOf's own test
     // overrides this per case.
     leases.trustAnchors = SlotFixtures.noTrustAnchors();
+    // No store answers in this suite: both digests unresolved, the keys sent empty (qits-3425).
+    leases.digests = (name, version) -> Optional.empty();
 
     steps = new LeaseStepRunner();
     steps.daemons = registry;
@@ -167,6 +170,36 @@ class CiLeasesTest {
     assertEquals(request.spec().env().get("QITS_CI_DAEMON_ID"), launch.daemonId());
     assertEquals(request.spec().env().get("QITS_TOKEN_SUBJECT"), launch.tokenSubject());
     assertEquals(CiDaemonRegistry.Phase.LAUNCHED, registry.phaseOf(launch.daemonId()));
+  }
+
+  // --- the cached binaries' digests (qits-3425) ---------------------------------------------------
+
+  /**
+   * The lease is asked with the digests of exactly the daemon and CLI versions its env names, and
+   * an unresolved one is no reason to wait: the lease is asked regardless, the key empty.
+   */
+  @Test
+  void theLeaseIsAskedWithTheDigestsOfTheVersionsItIsSent() {
+    List<String> asked = Collections.synchronizedList(new ArrayList<>());
+    leases.digests =
+        (name, version) -> {
+          asked.add(name + "/" + version);
+          return name.equals("qits-ci-daemon")
+              ? Optional.of("e".repeat(64))
+              : Optional.empty();
+        };
+
+    leases.requestNow(RUN);
+
+    assertEquals(1, created.size());
+    Map<String, String> env = created.get(0).spec().env();
+    assertEquals(
+        List.of(
+            "qits-ci-daemon/" + env.get("QITS_CI_DAEMON_VERSION"),
+            "qits-platform-access-cli/" + env.get("QITS_ARTIFACTS_CLI_VERSION")),
+        asked);
+    assertEquals("e".repeat(64), env.get("QITS_CI_DAEMON_SHA256"));
+    assertEquals("", env.get("QITS_ARTIFACTS_CLI_SHA256"));
   }
 
   // --- the platform's trust bundle (epic qits-2524, "anchor delivery") --------------------------

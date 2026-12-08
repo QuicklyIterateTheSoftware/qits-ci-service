@@ -1618,11 +1618,16 @@ and it is wrong the moment that image changes underneath the declaration.
   retrying`; only the last prints the form's own failure line and exits 1. curl gets the daemon
   bootstrap's stall bounds (`--connect-timeout 10 --speed-limit 10240 --speed-time 30`), wget `-T 20`.
   And the ~40 MB binary is cached per version in the target's `/caches/ci-daemon` volume — the one
-  the bootstrap caches the ci daemon in, so no new mount — as `qits-cli-<version>`: a hit is copied
-  into place and logged `qits-ci: using cached qits CLI <package> <version>`, a miss downloads into
-  a part file and renames it into the cache only once the download succeeded, `qits-cli-*` files
-  unused for 14 days are pruned, and every failure of the cache falls back silently to the plain
-  download. A target without the volume fetches exactly as before.
+  the bootstrap caches the ci daemon in, so no new mount — as `qits-cli-<version>`. Every lease on
+  the target can write that volume, so nothing from it runs unchecked (qits-3425): the cache is used
+  only when the step carries `$QITS_ARTIFACTS_CLI_SHA256` (the platform's 64-hex digest of that
+  version) and has `sha256sum`. A hit is copied into place first and the COPY is hashed: a match is
+  logged `qits-ci: using cached qits CLI <package> <version>`, a mismatch is removed and fetched
+  again. A download goes straight into place and is checked against the digest whenever there is
+  one — a mismatch is the form's failed download — and only then is copied into the cache through a
+  part file renamed into place. `qits-cli-*` files unused for 14 days are pruned, and failing to fill
+  the cache never fails the step. A target without the volume, or a step without the digest, fetches
+  exactly as before.
 - `build: true` — `${BUILDKIT_HOST:?}`, which fails the step naming the cause when the target did not
   fill the builder's address in
 - `build:`/`docker:` — the run's token and its subject written to `/tmp/qits-client-*` under `umask 077`, in a

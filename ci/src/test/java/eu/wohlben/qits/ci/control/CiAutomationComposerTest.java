@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -169,7 +170,8 @@ public class CiAutomationComposerTest {
     for (String shared :
         List.of(
             url,
-            "qits_cli_out=" + CiReleaseComposer.CLI_DIR + "/qits\n",
+            " -o " + CiReleaseComposer.CLI_DIR + "/qits \"",
+            "sha256sum < " + CiReleaseComposer.CLI_DIR + "/qits",
             "Authorization: Bearer $QITS_TOKEN")) {
       assertTrue(release.toString().contains(shared), "release: " + shared);
       assertTrue(fetch.contains(shared), "automation: " + shared);
@@ -208,14 +210,23 @@ public class CiAutomationComposerTest {
     // more with qits-3013, when the kind itself took `qits-cli: true` (the CLI fetch in the
     // prelude) and the guarded `qits artifacts baselines` pull and push for a repository with
     // `.baselines/`: the golden is now the composition WITH the key, held byte for byte. qits-3418
-    // dropped the pull and gave the push `--keep-missing`.
+    // dropped the pull and gave the push `--keep-missing`. qits-3425 made the CLI fetch check the
+    // shared cache against the step's digest and download straight into place.
     String path = "ci/src/main/resources/platform-pipelines/automations/screenshot-baselines.yml";
     String kindFile = Files.readString(Path.of("..").resolve(path));
+    String composed = CiAutomationComposer.compose("screenshot-baselines", path, kindFile);
     try (var in =
         getClass().getClassLoader().getResourceAsStream("composed/automation-screenshot-baselines.yml")) {
-      assertEquals(
-          new String(in.readAllBytes(), StandardCharsets.UTF_8),
-          CiAutomationComposer.compose("screenshot-baselines", path, kindFile));
+      if (in == null) {
+        // CiReleaseComposerTest's procedure: a missing golden is written for review, never adopted.
+        Path written = Files.createDirectories(Path.of("target", "composed"))
+            .resolve("automation-screenshot-baselines.yml");
+        Files.writeString(written, composed, StandardCharsets.UTF_8);
+        fail("No golden for automation-screenshot-baselines.yml. The composed document was written"
+            + " to " + written.toAbsolutePath() + " — read it, and copy it to"
+            + " ci/src/test/resources/composed/automation-screenshot-baselines.yml");
+      }
+      assertEquals(new String(in.readAllBytes(), StandardCharsets.UTF_8), composed);
     }
   }
 

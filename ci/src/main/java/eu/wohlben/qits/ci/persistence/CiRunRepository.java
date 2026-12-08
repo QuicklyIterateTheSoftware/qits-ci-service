@@ -4,6 +4,7 @@ import eu.wohlben.qits.ci.entity.CiRun;
 import eu.wohlben.qits.ci.entity.CiRunPhase;
 import eu.wohlben.qits.ci.entity.CiRunPurpose;
 import eu.wohlben.qits.ci.entity.CiRunStatus;
+import eu.wohlben.qits.ci.entity.CiTriggerType;
 import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.LockModeType;
@@ -47,6 +48,94 @@ public class CiRunRepository implements PanacheRepositoryBase<CiRun, String> {
    */
   public List<CiRun> listByRepoIdNewestFirst(String repoId, int limit) {
     return find(NEWEST_FIRST, repoId, CiRunPurpose.BUILD).range(0, limit - 1).list();
+  }
+
+  /**
+   * The narrow columns a run LISTING answers with, in the order {@link #listingRow} reads them back.
+   *
+   * <p><b>What is left out is the point (qits-3468).</b> A run row also holds {@code
+   * trigger_event_payload}, {@code trigger_config}, {@code step_images} and {@code downstream_repos}
+   * — text columns sized by whatever the event or the repository's trigger file carried, and read by
+   * nothing a listing shows. Selecting the whole entity for a repository with a long history pulled
+   * all of them into the heap at once, and {@code GET /ci/api/runs?repositoryId=} for
+   * qits-platform-access-monorepo ran qits-ci out of memory ({@code PSQLException: Ran out of memory
+   * retrieving query results}). {@code expected_step_durations} is text too but stays: it is a short
+   * list of numbers the listing does serve.
+   */
+  private static final String LISTING_COLUMNS =
+      "r.id, r.repoId, r.projectId, r.repoName, r.branch, r.commitSha, r.status, r.createdAt,"
+          + " r.startedAt, r.finishedAt, r.cancellationReason, r.supersededByRunId, r.daemonVersion,"
+          + " r.triggerType, r.triggerEventId, r.triggerEventName, r.releaseRequestId,"
+          + " r.releaseRequestQualifiedId, r.retryOfRunId, r.configPath, r.archetypeName,"
+          + " r.archetypeConfigPath, r.archetypeRev, r.archetypeVersion, r.priority,"
+          + " r.expectedStepDurations, r.phase, r.leaseId, r.targetId, r.retryReason,"
+          + " r.continuedFromRunId, r.oomKills, r.oomScope, r.autoRetryDeferredUntil, r.purpose";
+
+  /**
+   * The newest {@code limit} builds of a repository as LISTING rows: detached {@link CiRun}
+   * instances carrying only {@link #LISTING_COLUMNS}, so the large text columns are never read from
+   * the database at all. They are not managed — nothing may persist or modify them — and every
+   * field outside the projection is null; they exist to be mapped to a listing DTO and dropped.
+   *
+   * <p>Ordered {@code createdAt desc, id desc} like {@link #listByRepoIdNewestFirst(String, int)},
+   * and bounded in SQL for the same reason.
+   */
+  public List<CiRun> listListingRowsByRepoIdNewestFirst(String repoId, int limit) {
+    return getEntityManager()
+        .createQuery(
+            "select "
+                + LISTING_COLUMNS
+                + " from CiRun r where r.repoId = ?1 and r.purpose = ?2"
+                + " order by r.createdAt desc, r.id desc",
+            Object[].class)
+        .setParameter(1, repoId)
+        .setParameter(2, CiRunPurpose.BUILD)
+        .setMaxResults(limit)
+        .getResultList()
+        .stream()
+        .map(CiRunRepository::listingRow)
+        .toList();
+  }
+
+  private static CiRun listingRow(Object[] c) {
+    CiRun run = new CiRun();
+    int i = 0;
+    run.id = (String) c[i++];
+    run.repoId = (String) c[i++];
+    run.projectId = (String) c[i++];
+    run.repoName = (String) c[i++];
+    run.branch = (String) c[i++];
+    run.commitSha = (String) c[i++];
+    run.status = (CiRunStatus) c[i++];
+    run.createdAt = (Instant) c[i++];
+    run.startedAt = (Instant) c[i++];
+    run.finishedAt = (Instant) c[i++];
+    run.cancellationReason = (String) c[i++];
+    run.supersededByRunId = (String) c[i++];
+    run.daemonVersion = (String) c[i++];
+    run.triggerType = (CiTriggerType) c[i++];
+    run.triggerEventId = (String) c[i++];
+    run.triggerEventName = (String) c[i++];
+    run.releaseRequestId = (String) c[i++];
+    run.releaseRequestQualifiedId = (String) c[i++];
+    run.retryOfRunId = (String) c[i++];
+    run.configPath = (String) c[i++];
+    run.archetypeName = (String) c[i++];
+    run.archetypeConfigPath = (String) c[i++];
+    run.archetypeRev = (String) c[i++];
+    run.archetypeVersion = (String) c[i++];
+    run.priority = (String) c[i++];
+    run.expectedStepDurations = (String) c[i++];
+    run.phase = (CiRunPhase) c[i++];
+    run.leaseId = (UUID) c[i++];
+    run.targetId = (UUID) c[i++];
+    run.retryReason = (String) c[i++];
+    run.continuedFromRunId = (String) c[i++];
+    run.oomKills = (Long) c[i++];
+    run.oomScope = (String) c[i++];
+    run.autoRetryDeferredUntil = (Instant) c[i++];
+    run.purpose = (CiRunPurpose) c[i];
+    return run;
   }
 
   /**

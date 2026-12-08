@@ -8,6 +8,110 @@
         "references": {
           "qits-call": {
             "app": "qits-artifacts-service",
+            "operationId": "headDaemon"
+          },
+          "qits-trigger": {
+            "app": "qits-ci-service",
+            "kind": "schedule",
+            "schedule": "CiLeases.ask (the digests of a lease's cached binaries)"
+          }
+        }
+      },
+      "description": "CiLeases.ask (the digests of a lease's cached binaries): headDaemon",
+      "key": "9a42cb0b",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a daemon nothing has published",
+          "params": {
+            "daemon": "contract-daemon",
+            "repository": "daemons",
+            "version": "2026.3.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "RAW",
+            "expression": "/artifacts/daemons/${daemon}/${version}",
+            "type": "ProviderState"
+          }
+        },
+        "method": "HEAD",
+        "path": "/artifacts/daemons/contract-daemon/2026.3.0"
+      },
+      "response": {
+        "status": 404
+      },
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-service",
+            "operationId": "headDaemon"
+          },
+          "qits-trigger": {
+            "app": "qits-ci-service",
+            "kind": "schedule",
+            "schedule": "CiLeases.ask (the digests of a lease's cached binaries)"
+          }
+        }
+      },
+      "description": "CiLeases.ask (the digests of a lease's cached binaries): headDaemon",
+      "key": "dd991d8d",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "the qits CLI published as a daemon",
+          "params": {
+            "daemon": "qits-platform-access-cli",
+            "repository": "daemons",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "RAW",
+            "expression": "/artifacts/daemons/${daemon}/${version}",
+            "type": "ProviderState"
+          }
+        },
+        "method": "HEAD",
+        "path": "/artifacts/daemons/qits-platform-access-cli/2100.1.0"
+      },
+      "response": {
+        "headers": {
+          "Docker-Content-Digest": [
+            "sha256:a5d7dd70867a55a0ff5a50214d5688e5598b07268b2597a651dc7b1de1ba371e"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Docker-Content-Digest": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": ".+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-service",
             "operationId": "headImageManifest"
           },
           "qits-trigger": {

@@ -83,9 +83,15 @@ public class CiSlotSettings {
    * when the target mounts that volume writable and the lease names its {@code
    * $QITS_CI_DAEMON_VERSION} ({@link CiSlotSpecs}): a version's bytes never change, so a target
    * downloads each one once and every later lease copies it to {@code /tmp} and logs {@code
-   * qits-ci: using cached ci daemon <version>}. A download is renamed into place from a part file of
-   * its own, versions unused for 14 days are pruned, and every failure of the cache falls back to
-   * the plain fetch. Without the volume the bootstrap fetches straight to {@code /tmp} as before.
+   * qits-ci: using cached ci daemon <version>}. <b>Every lease on the target can write that volume,
+   * so nothing from it runs unchecked</b> (qits-3425): the cache is used only when the lease also
+   * carries the platform's digest of those bytes, {@code $QITS_CI_DAEMON_SHA256}, and the image has
+   * {@code sha256sum}. A cached file is copied to {@code /tmp} first and the copy is hashed; a
+   * mismatch is removed and fetched again. A download goes straight to {@code /tmp}, is checked
+   * against the digest whenever there is one ({@code exit 1} on a mismatch), and only then is copied
+   * into the cache through a part file of its own. Versions unused for 14 days are pruned, and every
+   * failure to fill the cache is only a log line. Without the volume or the digest the bootstrap
+   * fetches straight to {@code /tmp} as before.
    *
    * <p><b>The fetch presents the run's token.</b> The binary is downloaded from qits-artifacts'
    * public name, which refuses an anonymous read, so both downloader arms send {@code
@@ -201,62 +207,69 @@ public class CiSlotSettings {
       }
       # The daemon is cached per version on the target's /caches/ci-daemon volume (qits-1809): a
       # version's bytes never change (the daemons store refuses a second PUT of one and serves it
-      # immutable), so a target downloads each version once and every later lease copies it. Used
-      # only when the volume is a writable directory and the lease was told its version; otherwise
-      # the daemon is fetched straight to /tmp exactly as before. A download lands in a part file of
-      # its own and is renamed into place, so a concurrent lease never reads half a binary; mktemp
-      # names it, because every lease's shell may be PID 1 and $$ would collide. The daemon still
-      # runs from /tmp: a file on the shared volume may be replaced or pruned under another lease.
-      # Nothing about the cache may cost a lease its daemon, so every step of it falls back to the
-      # plain fetch, and the prune of versions unused for 14 days is best-effort.
+      # immutable), so a target downloads each version once and every later lease copies it. But
+      # every lease on the target can write that volume, so a file name proves nothing (qits-3425):
+      # the cache is used only when the lease was told its version AND the platform's SHA-256 of
+      # those bytes ($QITS_CI_DAEMON_SHA256, 64 lowercase hex) and sha256sum is here; otherwise the
+      # daemon is fetched straight to /tmp exactly as before. A cached file is copied to /tmp FIRST
+      # and that private copy is hashed, so nothing can swap it between the check and the exec; one
+      # that does not match is removed and fetched again. A download always lands in /tmp, is
+      # checked against the digest whenever there is one, and only then is copied into a part file
+      # of its own on the volume and renamed into place; mktemp names it, because every lease's
+      # shell may be PID 1 and $$ would collide. Nothing about filling the cache may cost a lease
+      # its daemon, and the prune of versions unused for 14 days is best-effort.
+      daemon_sha=
+      case "$QITS_CI_DAEMON_SHA256" in
+        *[!0123456789abcdef]*) ;;
+        ????????????????????????????????????????????????????????????????)
+          if command -v sha256sum >/dev/null 2>&1; then
+            daemon_sha=$QITS_CI_DAEMON_SHA256
+          fi
+          ;;
+      esac
       daemon_cache=
-      daemon_part=
-      daemon_out=/tmp/qits-ci-daemon
+      daemon_fetch=1
       if [ -n "$QITS_CI_DAEMON_VERSION" ] && [ -d /caches/ci-daemon ] && [ -w /caches/ci-daemon ]; then
-        case "$QITS_CI_DAEMON_VERSION" in
-          .*|*[!A-Za-z0-9._-]*) ;;
-          *) daemon_cache="/caches/ci-daemon/qits-ci-daemon-$QITS_CI_DAEMON_VERSION" ;;
-        esac
+        if [ -n "$daemon_sha" ]; then
+          case "$QITS_CI_DAEMON_VERSION" in
+            .*|*[!A-Za-z0-9._-]*) ;;
+            *) daemon_cache="/caches/ci-daemon/qits-ci-daemon-$QITS_CI_DAEMON_VERSION" ;;
+          esac
+        fi
         find /caches/ci-daemon -maxdepth 1 -name 'qits-ci-daemon-*' -mtime +14 -delete 2>/dev/null || true
       fi
       if [ -n "$daemon_cache" ] && [ -s "$daemon_cache" ]; then
-        touch "$daemon_cache" 2>/dev/null || true
         if cp "$daemon_cache" /tmp/qits-ci-daemon 2>/dev/null; then
-          echo "qits-ci: using cached ci daemon $QITS_CI_DAEMON_VERSION" >&2
-          daemon_out=
+          daemon_got=$(sha256sum < /tmp/qits-ci-daemon 2>/dev/null) || daemon_got=
+          if [ "${daemon_got%% *}" = "$daemon_sha" ]; then
+            touch "$daemon_cache" 2>/dev/null || true
+            echo "qits-ci: using cached ci daemon $QITS_CI_DAEMON_VERSION" >&2
+            daemon_fetch=
+          else
+            echo "qits-ci: cached ci daemon $QITS_CI_DAEMON_VERSION does not match its digest, fetching again" >&2
+            rm -f "$daemon_cache" 2>/dev/null || true
+            rm -f /tmp/qits-ci-daemon 2>/dev/null || true
+          fi
         fi
       fi
-      if [ -n "$daemon_out" ] && [ -n "$daemon_cache" ]; then
-        daemon_part=$(mktemp "$daemon_cache.part.XXXXXX" 2>/dev/null) || daemon_part=
-        if [ -n "$daemon_part" ]; then
-          daemon_out=$daemon_part
-        fi
-      fi
-      # A cache hit left daemon_out empty: there is nothing to fetch. curl aborts only a STALLED
+      # A cache hit left daemon_fetch empty: there is nothing to fetch. curl aborts only a STALLED
       # transfer (under 10 KB/s for 30s), never a slow one that is still moving: the host's register
       # deadline is the only total bound on this fetch.
       attempt=1
-      while [ -n "$daemon_out" ]; do
+      while [ -n "$daemon_fetch" ]; do
         if command -v wget >/dev/null 2>&1; then
           downloader=wget
-          if wget -q -T 20 "$@" -O "$daemon_out" "$QITS_CI_DAEMON_BINARY_URL"; then
+          if wget -q -T 20 "$@" -O /tmp/qits-ci-daemon "$QITS_CI_DAEMON_BINARY_URL"; then
             break
           fi
         elif command -v curl >/dev/null 2>&1; then
           downloader=curl
-          if curl -fsS --connect-timeout 10 --speed-limit 10240 --speed-time 30 "$@" -o "$daemon_out" "$QITS_CI_DAEMON_BINARY_URL"; then
+          if curl -fsS --connect-timeout 10 --speed-limit 10240 --speed-time 30 "$@" -o /tmp/qits-ci-daemon "$QITS_CI_DAEMON_BINARY_URL"; then
             break
           fi
         else
           echo "qits-ci: this image has neither wget nor curl, so the ci daemon cannot be fetched" >&2
           exit 127
-        fi
-        # A failed attempt never retries into the cache: a full or broken volume must not cost the
-        # lease its daemon, and an uncached lease costs only the next one a download.
-        if [ -n "$daemon_part" ]; then
-          rm -f "$daemon_part" 2>/dev/null || true
-          daemon_part=
-          daemon_out=/tmp/qits-ci-daemon
         fi
         if [ "$attempt" -ge 10 ]; then
           echo "qits-ci: $downloader could not fetch $QITS_CI_DAEMON_BINARY_URL after $attempt attempts" >&2
@@ -266,16 +279,24 @@ public class CiSlotSettings {
         attempt=$((attempt + 1))
         sleep 12
       done
-      if [ -n "$daemon_part" ]; then
-        if mv -f "$daemon_part" "$daemon_cache" 2>/dev/null; then
-          daemon_part=$daemon_cache
-          echo "qits-ci: fetched ci daemon $QITS_CI_DAEMON_VERSION and cached it" >&2
-        else
-          echo "qits-ci: fetched ci daemon $QITS_CI_DAEMON_VERSION but could not cache it" >&2
+      if [ -n "$daemon_fetch" ] && [ -n "$daemon_sha" ]; then
+        daemon_got=$(sha256sum < /tmp/qits-ci-daemon 2>/dev/null) || daemon_got=
+        daemon_got=${daemon_got%% *}
+        if [ "$daemon_got" != "$daemon_sha" ]; then
+          rm -f /tmp/qits-ci-daemon 2>/dev/null || true
+          echo "qits-ci: the fetched ci daemon $QITS_CI_DAEMON_VERSION has SHA-256 $daemon_got, not $daemon_sha" >&2
+          exit 1
         fi
-        cp "$daemon_part" /tmp/qits-ci-daemon
-        if [ "$daemon_part" != "$daemon_cache" ]; then
-          rm -f "$daemon_part" 2>/dev/null || true
+        if [ -n "$daemon_cache" ]; then
+          daemon_part=$(mktemp "$daemon_cache.part.XXXXXX" 2>/dev/null) || daemon_part=
+          if [ -n "$daemon_part" ] && cp /tmp/qits-ci-daemon "$daemon_part" 2>/dev/null && mv -f "$daemon_part" "$daemon_cache" 2>/dev/null; then
+            echo "qits-ci: fetched ci daemon $QITS_CI_DAEMON_VERSION and cached it" >&2
+          else
+            if [ -n "$daemon_part" ]; then
+              rm -f "$daemon_part" 2>/dev/null || true
+            fi
+            echo "qits-ci: fetched ci daemon $QITS_CI_DAEMON_VERSION but could not cache it" >&2
+          fi
         fi
       fi
       chmod +x /tmp/qits-ci-daemon
