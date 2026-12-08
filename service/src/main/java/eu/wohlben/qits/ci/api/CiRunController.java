@@ -903,7 +903,7 @@ public class CiRunController {
    * listing outage are the unscoped ones, and they never reach here.
    */
   private void requireRepositoryInProject(String repoId, String project) {
-    for (CiRepoRef candidate : candidates.candidates()) {
+    for (CiRepoRef candidate : candidates.placed()) {
       if (repoId.equals(candidate.repoId()) && project.equals(candidate.projectId())) {
         return;
       }

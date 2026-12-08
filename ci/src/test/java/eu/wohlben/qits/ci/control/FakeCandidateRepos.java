@@ -133,4 +133,13 @@ public class FakeCandidateRepos implements CiCandidateRepos {
     }
     return List.copyOf(repos);
   }
+
+  /**
+   * Every staged candidate stands for a catalogue entry, so all of them are placed — read without
+   * the latches, which are about {@link #candidates()} alone.
+   */
+  @Override
+  public List<CiRepoRef> placed() {
+    return List.copyOf(repos);
+  }
 }

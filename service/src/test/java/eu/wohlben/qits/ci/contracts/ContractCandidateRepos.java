@@ -42,4 +42,11 @@ public class ContractCandidateRepos implements CiCandidateRepos {
     List<CiRepoRef> held = pinned;
     return held != null ? held : shipped.candidates();
   }
+
+  /** A pin stands for the catalogue; unpinned, the shipped bean's catalogue-only answer. */
+  @Override
+  public List<CiRepoRef> placed() {
+    List<CiRepoRef> held = pinned;
+    return held != null ? held : shipped.placed();
+  }
 }

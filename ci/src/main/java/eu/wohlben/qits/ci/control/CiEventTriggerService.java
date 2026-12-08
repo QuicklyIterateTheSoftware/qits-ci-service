@@ -21,6 +21,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -656,7 +657,10 @@ public class CiEventTriggerService {
       LOG.debugf("No candidate repositories for event %s — nothing to evaluate", arrival.eventName());
       return new Evaluation(List.of(), 0, List.of(), List.of());
     }
-    List<CiRepoRef> candidates = inProject(catalogue, projectScope);
+    List<CiRepoRef> candidates =
+        projectScope == null
+            ? catalogue
+            : inProject(catalogue, candidateRepos.placed(), projectScope);
     if (candidates.isEmpty()) {
       // Only reachable with a scope: an empty catalogue answered above. This instance holds
       // repositories and none of them is the caller's, which is an answer about the caller rather
@@ -772,18 +776,28 @@ public class CiEventTriggerService {
    * evaluation to nothing (and its caller is told so) rather than quietly widening it to everybody.
    * An unscoped evaluation is unaffected: a read failure must never shrink the candidate set.
    */
-  private static List<CiRepoRef> inProject(List<CiRepoRef> catalogue, String projectScope) {
+  private static List<CiRepoRef> inProject(
+      List<CiRepoRef> catalogue, List<CiRepoRef> placed, String projectScope) {
     if (projectScope == null) {
       return catalogue;
     }
+    // Placement is the catalogue's word alone (qits-3440): a known-set candidate carries the
+    // project its run rows recorded, which addresses it but does not place it.
+    Set<String> inScope = new HashSet<>();
+    for (CiRepoRef repo : placed) {
+      if (projectScope.equals(repo.projectId())) {
+        inScope.add(repo.repoId());
+      }
+    }
     List<CiRepoRef> scoped = new ArrayList<>();
     for (CiRepoRef repo : catalogue) {
-      if (projectScope.equals(repo.projectId())) {
+      if (inScope.contains(repo.repoId())) {
         scoped.add(repo);
       }
     }
     return scoped;
   }
+
 
   /**
    * Evaluates one repository. {@code false} means it could not be read, which is not "no match" —

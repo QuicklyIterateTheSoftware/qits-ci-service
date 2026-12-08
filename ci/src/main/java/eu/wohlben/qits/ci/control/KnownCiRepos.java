@@ -86,6 +86,16 @@ public class KnownCiRepos implements CiCandidateRepos {
   }
 
   /**
+   * Nothing: a run row says where a repository <em>was</em> when it was built, not where the
+   * catalogue places it now, so this half places no repository in any project. Its names are for
+   * addressing trigger reads only.
+   */
+  @Override
+  public List<CiRepoRef> placed() {
+    return List.of();
+  }
+
+  /**
    * The configured deadline, or the library's default for an instance nobody injected — which is
    * how a hand-built test subclass arrives, constructed with {@code new} and calling {@code super}
    * for the part it does not fake.

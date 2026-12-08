@@ -160,6 +160,12 @@ public class ListedAndKnownCiReposTest {
             .findFirst()
             .orElseThrow();
     assertFalse(unnamed.named(), "a row with no pair still answers its id: " + unnamed);
+    // ...but a run row addresses, it does not place: the catalogue does not list it, so no scope
+    // check may find it in "qits" — an agent must not cancel or retry its runs on that word.
+    assertTrue(
+        candidates.placed().stream().noneMatch(ref -> ref.repoId().equals(uuid)),
+        "a repository the catalogue cannot place is in no project: " + candidates.placed());
+    assertTrue(known.placed().isEmpty(), "the known set places nothing");
   }
 
   private void persistRun(String repoId, String projectId, String repoName) {
