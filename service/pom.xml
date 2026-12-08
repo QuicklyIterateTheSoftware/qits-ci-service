@@ -339,12 +339,6 @@
         </dependency>
         <dependency>
             <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-workspaces-service-pacts-qits-ci-service</artifactId>
-            <version>${qits.workspaces-service-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
             <artifactId>qits-workspaces-goservice-pacts-qits-ci-service</artifactId>
             <version>${qits.workspaces-goservice-pacts-qits-ci-service.version}</version>
             <scope>test</scope>

@@ -162,9 +162,8 @@
         <qits.orchestrator-service-pacts-qits-ci-service.version>2026.1018.172917</qits.orchestrator-service-pacts-qits-ci-service.version>
         <qits.platform-access-monorepo-pacts-qits-ci-service.version>2026.1208.10152</qits.platform-access-monorepo-pacts-qits-ci-service.version>
         <qits.projects-service-pacts-qits-ci-service.version>2026.1107.105401</qits.projects-service-pacts-qits-ci-service.version>
-        <!-- qits-workspaces-service's consumer pact (epic qits-1681): the run read a declared wait on a
-             run makes (getRun). The first pin is set by hand; later ones are maintenance bumps. -->
-        <qits.workspaces-service-pacts-qits-ci-service.version>2026.1028.174331</qits.workspaces-service-pacts-qits-ci-service.version>
+        <!-- qits-workspaces-goservice's consumer pact (qits-3348): the run read a declared wait on a
+             run makes (getRun). Later pins are maintenance bumps. -->
         <qits.workspaces-goservice-pacts-qits-ci-service.version>2026.1208.92749</qits.workspaces-goservice-pacts-qits-ci-service.version>
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
         <maven.compiler.release>25</maven.compiler.release>
