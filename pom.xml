@@ -148,7 +148,7 @@
         <qits.githost-golden-masters.version>2026.1208.101250</qits.githost-golden-masters.version>
         <qits.artifacts-golden-masters.version>2026.1207.63116</qits.artifacts-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1202.215958</qits.idp-golden-masters.version>
-        <qits.system-golden-masters.version>2026.1208.61603</qits.system-golden-masters.version>
+        <qits.system-golden-masters.version>2026.1208.135211</qits.system-golden-masters.version>
         <!-- The shared consumer-pact helper (golden-master reader, row builder, pact file) the rows
              above are written with. Released out of the qits-integrations-quarkus reactor. -->
         <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>
