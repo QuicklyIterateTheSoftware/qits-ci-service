@@ -3100,17 +3100,18 @@ public class CiReleaseComposerTest {
     int fetch = qa.indexOf("# --- the qits CLI, pinned, on PATH: this step's output check needs it ---");
     int path = qa.indexOf("PATH=\"" + CiReleaseComposer.CLI_DIR + ":$PATH\"");
     int declared = qa.indexOf("npm run build");
-    int guard = qa.indexOf("if [ -d .baselines ]; then");
-    int pull = qa.indexOf("qits artifacts baselines pull\n");
     int render = qa.indexOf("UPDATE_SNAPSHOT=all npm run test:browser");
     int prune = qa.indexOf("npm run --if-present screenshots:prune");
+    int guard = qa.indexOf("if [ -d .baselines ]; then");
     int push = qa.indexOf("qits artifacts baselines push");
     int status = qa.indexOf("git status --porcelain --untracked-files=all -- ':(glob)**/__screenshots__/**'");
     assertTrue(fetch > 0, qa);
     assertTrue(fetch < path && path < declared, "the CLI is on PATH before the declared script");
-    // fetch CLI → declared script → (generator) npm ci → pull → render → prune → push → git status
-    assertTrue(declared < guard && guard < pull && pull < render, qa);
-    assertTrue(render < prune && prune < push && push < status, qa);
+    // fetch CLI → declared script → (generator) npm ci → render → prune → push → git status, and
+    // no download at all (qits-3418)
+    assertTrue(declared < render, qa);
+    assertFalse(qa.contains("qits artifacts baselines pull"), qa);
+    assertTrue(render < prune && prune < guard && guard < push && push < status, qa);
     assertFalse(qa.contains("this step declares qits-cli: true"), qa);
   }
 

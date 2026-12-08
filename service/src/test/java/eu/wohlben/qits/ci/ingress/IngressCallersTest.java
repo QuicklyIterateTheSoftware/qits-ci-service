@@ -26,7 +26,8 @@ import org.junit.jupiter.api.Test;
  *   <li>Every build step's qits-ci-daemon ({@code /ci/daemon}): a WebSocket with the run's {@code
  *       qits_tok_} in {@code Authorization}. Behind the edge it arrives as a JWT; directly the gate
  *       introspects it. A step's reports ({@code PUT /runs/{runId}/steps/{i}/reports/{kind}}) use
- *       the same token.
+ *       the same token, and so does a step's screenshot record ({@code PUT|GET
+ *       /runs/{runId}/screenshot-records/{key}}, up to 16 MiB).
  *   <li>qits-bootstrap ({@code POST /events/trigger}, wire alias): a {@code qits:system} JWT; its
  *       junk-bearer readiness probe still gets the 401 it waits for.
  *   <li>qits-projects, qits-maintenance, qits-workspaces, qits-orchestrator: their
@@ -111,6 +112,29 @@ class IngressCallersTest extends IngressCallers {
               with(bearer("qits_tok_run-0001"), "Content-Type", "application/json"),
               report);
       routeAnswered(answer, ssl);
+    }
+  }
+
+  @Test
+  void aStepsScreenshotRecordOf11MiBReachesTheRoute() throws Exception {
+    // qits ci screenshot-record (qits-3449): the run's qits_tok_, a body above Quarkus' 10 MiB
+    // default that quarkus.http.limits.max-body-size=17M admits; neither the gate nor the limit
+    // may refuse it before the route.
+    stubIntrospection("qits:ci-run");
+    byte[] record = new byte[11 * 1024 * 1024];
+    String path = API + "/runs/no-such-run/screenshot-records/a-key";
+    for (boolean ssl : PORTS) {
+      Answer put =
+          send(
+              ssl,
+              HttpMethod.PUT,
+              path,
+              with(bearer("qits_tok_run-0001"), "Content-Type", "application/octet-stream"),
+              record);
+      routeAnswered(put, ssl);
+      assertNotEquals(413, put.status(), port(ssl) + ": " + put.text());
+      routeAnswered(send(ssl, HttpMethod.GET, path, bearer("qits_tok_run-0001")), ssl);
+      assertEquals(401, send(ssl, HttpMethod.GET, path, Map.of()).status(), port(ssl));
     }
   }
 

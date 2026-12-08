@@ -182,12 +182,16 @@ release-request:
   # the one repository on this recipe, has it).
   #
   # BASELINES IN THE BLOB STORE (qits-3013). For a repository with `.baselines/` at its root the
-  # generator pulls the referenced files before the render and ends with `qits artifacts baselines
-  # push`, so the check uploads what it rendered and compares the tracked references under
-  # `.baselines/` instead of the (gitignored) files. The CLI
+  # generator renders from the references alone, downloading nothing (qits-3418), and ends with
+  # `qits artifacts baselines push`, so the check uploads only what it rendered differently and
+  # compares the tracked references under `.baselines/` instead of the (gitignored) files. The CLI
   # it calls needs no `qits-cli: true` here: the kind file declares it, and a QA step whose output
   # check needs the CLI gets the same hard fetch as if the step had declared it - in every
   # repository on this recipe, opted in or not.
+  #
+  # ONE RENDER PER CHANGE OF SOURCES (qits-3449): the generator first restores a record of a complete
+  # render of the same sources on the same renderer image, if qits-ci holds one, and then renders
+  # nothing; this check's `git status` judges the restored outputs exactly as it judges rendered ones.
   #
   # `image:` BELOW IS KEPT, NOT RESTORED. It is read only by the qits-ci version that still judges
   # this fold against the old parser; the ci-slot runner that will actually execute it ignores the

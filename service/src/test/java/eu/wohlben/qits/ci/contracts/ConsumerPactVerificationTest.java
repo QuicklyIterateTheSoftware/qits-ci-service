@@ -344,4 +344,20 @@ class ConsumerPactVerificationTest {
   Map<String, String> aQueuedRunOfTheProject() {
     return states.params(ProviderStates.A_QUEUED_RUN_OF_THE_PROJECT);
   }
+
+  @State(ProviderStates.A_RUNNING_QA_RUN_WITH_A_SCREENSHOT_RECORD)
+  Map<String, String> aRunningQaRunWithAScreenshotRecord() {
+    return states.params(ProviderStates.A_RUNNING_QA_RUN_WITH_A_SCREENSHOT_RECORD);
+  }
+
+  @State(ProviderStates.A_RUNNING_QA_RUN_WITH_NO_SCREENSHOT_RECORD)
+  Map<String, String> aRunningQaRunWithNoScreenshotRecord() {
+    return states.params(ProviderStates.A_RUNNING_QA_RUN_WITH_NO_SCREENSHOT_RECORD);
+  }
+
+  @State(ProviderStates.A_RUNNING_SCREENSHOT_BASELINES_AUTOMATION_WITH_NO_SCREENSHOT_RECORD)
+  Map<String, String> aRunningScreenshotBaselinesAutomationWithNoScreenshotRecord() {
+    return states.params(
+        ProviderStates.A_RUNNING_SCREENSHOT_BASELINES_AUTOMATION_WITH_NO_SCREENSHOT_RECORD);
+  }
 }

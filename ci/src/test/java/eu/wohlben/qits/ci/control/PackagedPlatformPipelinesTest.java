@@ -222,20 +222,20 @@ public class PackagedPlatformPipelinesTest {
     assertTrue(script.indexOf("no test:browser script") < npmCi);
     assertTrue(npmCi < script.indexOf("UPDATE_SNAPSHOT=all npm run test:browser"));
     assertTrue(script.indexOf("UPDATE_SNAPSHOT=all npm run test:browser") < prune);
-    // qits-3013: an opted-in repository pulls every referenced file after the install and before
-    // the render (so a reference the run does not re-render keeps its file, qits-2107), and uploads
-    // its baselines and refreshes their references after the prune and before the postlude stages
-    // them, with the CLI the kind's `qits-cli: true` put on PATH in the prelude. Both guarded.
+    // qits-3013: an opted-in repository uploads its baselines and refreshes their references after
+    // the prune and before the postlude stages them, with the CLI the kind's `qits-cli: true` put
+    // on PATH in the prelude, guarded. qits-3418: nothing is downloaded first, so no pull at all,
+    // and the push keeps the reference of a screenshot the run did not render.
     int fetch = script.indexOf("this kind declares qits-cli: true");
     String guard = "if [ -d .baselines ]; then\n";
-    int pullGuard = script.indexOf(guard);
-    int pull = script.indexOf("qits artifacts baselines pull\n");
-    int render = script.indexOf("UPDATE_SNAPSHOT=all npm run test:browser");
-    int pushGuard = script.indexOf(guard, pull);
+    int pushGuard = script.indexOf(guard);
     int push = script.indexOf("qits artifacts baselines push");
     assertTrue(fetch > 0 && fetch < body, "the CLI is fetched in the prelude");
-    assertTrue(npmCi < pullGuard && pullGuard < pull && pull < render, "pulled after npm ci");
+    assertFalse(script.contains("qits artifacts baselines pull"), "CI never downloads (qits-3418)");
     assertTrue(prune < pushGuard && pushGuard < push, "the push is guarded and follows the prune");
+    assertTrue(
+        script.indexOf("--keep-missing '**/__screenshots__/**'", push) > push,
+        "a screenshot the run did not render keeps its reference");
     assertTrue(push < add, "the upload happens before the postlude stages and pushes");
     assertTrue(prune < add, "the postlude stages after the kind's script");
     String kindScript =
@@ -313,12 +313,21 @@ public class PackagedPlatformPipelinesTest {
     assertTrue(composed.contains("done < " + CiAutomationComposer.COMMIT_PATHS));
     // The one place the kind names the screenshot paths itself is what it UPLOADS (qits-3013):
     // the include globs of `qits artifacts baselines push`, which say which files go to the blob
-    // store, never what is committed. Outside that line no path the payload did not name appears.
+    // store, and the references it keeps (qits-3418), never what is committed. Outside that line no path the payload did not name appears.
     String includes =
         "--include '**/__screenshots__/**' --include '**/testing/browser/freezes/**'";
+    String kept = "--keep-missing '**/__screenshots__/**'";
+    // And the outputs the screenshot record reads and writes (qits-3449), once for restore, once
+    // for save: what the key leaves out, never what is committed.
+    String outputs =
+        "--output-glob '.baselines/**/__screenshots__/**/*.ref'"
+            + " --output-glob '.baselines/**/testing/browser/freezes/**/*.ref'";
     assertEquals(1, composed.split(Pattern.quote(includes), -1).length - 1, composed);
+    assertEquals(1, composed.split(Pattern.quote(kept), -1).length - 1, composed);
+    assertEquals(2, composed.split(Pattern.quote(outputs), -1).length - 1, composed);
     assertFalse(
-        composed.replace(includes, "").contains("__screenshots__"),
+        composed.replace(includes, "").replace(kept, "").replace(outputs, "")
+            .contains("__screenshots__"),
         "a path the payload did not name");
   }
 

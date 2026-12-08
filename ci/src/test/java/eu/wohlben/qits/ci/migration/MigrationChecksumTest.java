@@ -179,6 +179,9 @@ public class MigrationChecksumTest {
     PINS.put(
         "V45__scm_release_deploy_hold.sql",
         "5eb46315b8bea2278201ca178ef3358c876bc0087fa3177a9dfb10b0959bb3b8");
+    PINS.put(
+        "V46__screenshot_records.sql",
+        "d7729579ee4549cdd3235dc8168829aca732a9fdf1410a1a51028674f3406ddc");
   }
 
   @Test
