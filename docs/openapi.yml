@@ -878,7 +878,8 @@ paths:
       summary: "List a repository's CI runs, newest first"
       operationId: listRuns
       parameters:
-      - description: Return only the newest n runs; omit for all of them
+      - description: "Return only the newest n runs; omitted or above 500, the newest\
+          \ 500"
         schema:
           minimum: 1
           type: integer

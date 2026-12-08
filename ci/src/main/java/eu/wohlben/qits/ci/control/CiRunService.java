@@ -5464,11 +5464,10 @@ public class CiRunService {
    * The steps of several runs at once, keyed by run id — what a <b>listing</b> needs in order to
    * carry real step boundaries.
    *
-   * <p><b>A read per run inside one transaction, not a join.</b> That is {@link
-   * #repositorySummaries}' judgement applied one route over and for its reasons: every one of these
-   * is an index-hit read on {@code (run_id, step_index)}, and holding them in one transaction is
-   * what lets a connection lost halfway through be answered by re-reading the lot rather than by
-   * half a listing.
+   * <p><b>One {@code run_id in (...)} read, and without {@code output}</b> (qits-3468). It used to be
+   * a full-entity read per run, which for a repository's whole history meant one query per run and
+   * every step's log loaded only to be dropped by the mapper. The rows are detached and carry no
+   * output — listings never serve it; a single run's endpoint reads its steps whole.
    *
    * <p><b>A run that never started is skipped without a query, and that is exact rather than an
    * optimisation.</b> A step row is written at its step's end, and no step can have ended before
@@ -5488,13 +5487,7 @@ public class CiRunService {
         () ->
             QuarkusTransaction.requiringNew()
                 .call(
-                    () -> {
-                      Map<String, List<CiStep>> byRun = new java.util.LinkedHashMap<>();
-                      for (String runId : withSteps) {
-                        byRun.put(runId, steps.listByRunIdOrdered(runId));
-                      }
-                      return byRun;
-                    }),
+                    () -> steps.listWithoutOutputByRunIds(withSteps)),
         retryDeadline());
   }
 
@@ -5622,24 +5615,41 @@ public class CiRunService {
   }
 
   /**
-   * The newest {@code limit} runs recorded for a repository, or all of them when {@code limit} is
-   * null.
+   * The most runs one repository listing answers with, and what an absent {@code ?limit=} means
+   * (qits-3468).
    *
+   * <p>An absent limit used to mean "the repository's whole history", and that is what ran qits-ci
+   * out of heap for a repository with a long one. The listing is a page now, never a history dump:
+   * a larger ask is <b>clamped, not rejected</b> — {@link #MAX_FINISHED_LIMIT}'s reasoning, the
+   * parameter is a bound rather than a promise of n rows — and no ask at all gets the same bound.
+   * Five hundred is several weeks of the busiest repository's runs, which keeps both clients that
+   * omit the limit (the CLI's run-id prefix lookup and its filtered listing, the runs page's
+   * re-ask) answering what they meant in practice.
+   */
+  public static final int MAX_REPOSITORY_RUNS_LIMIT = 500;
+
+  /**
+   * A repository's newest runs as LISTING rows, newest first — the read behind {@code GET
+   * /ci/api/runs?repositoryId=}. The rows carry only the columns a listing serves (see {@link
+   * CiRunRepository#listListingRowsByRepoIdNewestFirst}): they are detached and partial, for
+   * mapping only.
+   *
+   * @param limit how many to answer with, or null for {@link #MAX_REPOSITORY_RUNS_LIMIT}. Clamped to
+   *     {@link #MAX_REPOSITORY_RUNS_LIMIT}.
    * @throws BadRequestException if a limit is given and is not positive — zero rows is a question
    *     nobody asks, and a negative bound is a caller bug rather than an empty answer
    */
   public List<CiRun> runsFor(String repoId, Integer limit) {
-    if (limit == null) {
-      return runsFor(repoId);
-    }
-    if (limit <= 0) {
+    int asked = limit == null ? MAX_REPOSITORY_RUNS_LIMIT : limit;
+    if (asked <= 0) {
       throw new BadRequestException("Invalid limit");
     }
+    int bounded = Math.min(asked, MAX_REPOSITORY_RUNS_LIMIT);
     return DbRetry.call(
         "run listing for repository " + repoId,
         () ->
             QuarkusTransaction.requiringNew()
-                .call(() -> runs.listByRepoIdNewestFirst(repoId, limit)),
+                .call(() -> runs.listListingRowsByRepoIdNewestFirst(repoId, bounded)),
         retryDeadline());
   }
 
