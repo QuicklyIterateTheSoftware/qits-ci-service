@@ -327,7 +327,9 @@ public class CiPipelineBoundaryTest {
             .getString("message");
     assertTrue(message.contains("succeeded"), message);
     assertTrue(message.contains("nothing to ask again"), message);
-    assertTrue(message.contains("spent on cutting the tag"), message);
+    // No release was cut for this request, so the refusal does not claim one (qits-3633).
+    assertTrue(message.contains("verdict stands"), message);
+    assertFalse(message.contains("spent on cutting the tag"), message);
   }
 
   @Test
