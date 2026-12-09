@@ -671,7 +671,8 @@ public class LeaseStepRunner implements CiStepRunner {
 
   /**
    * Take back an inherited run's in-flight step ({@link #inherit}): its daemon has dialled back, so
-   * send it its step again when it is still owed it (a daemon ignores a step index it already ran)
+   * send it its step again when it is still owed it (a daemon never runs a step index twice, and
+   * answers a finished one with its result again, qits-3556)
    * and collect the result as {@link #run} would.
    */
   @Override

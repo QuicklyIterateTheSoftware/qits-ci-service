@@ -97,8 +97,10 @@ import org.jboss.logging.Logger;
  * nothing: the launch waits {@code qits.ci.daemon.reconnect-grace-seconds} for its daemon to dial
  * again and name it in a fresh {@code Hello}, which {@link #admitByToken} admits like the first
  * (same token subject, no live connection). The re-admission is answered an {@code Ack}, then the
- * {@link RunStep} again if one was sent — a daemon ignores a second one — then a {@link Cancel}
- * that could not be delivered while nothing was bound. A replayed {@link StepChunk} whose {@code seq}
+ * {@link RunStep} again if one was sent — a daemon never runs a step twice: it ignores the repeat
+ * while the step runs and answers it with the step's {@code StepFinished} once it has finished, a
+ * result the drop may have lost (qits-3556) — then a {@link Cancel} that could not be delivered
+ * while nothing was bound. A replayed {@link StepChunk} whose {@code seq}
  * the host already has is dropped. Only a grace that runs out with nobody back completes the awaits
  * {@code CONNECTION_LOST}, exactly as a close used to at once; a {@link #reap} during it completes
  * them at once, and the grace never extends a deadline — the awaits keep theirs throughout. A
@@ -140,8 +142,8 @@ import org.jboss.logging.Logger;
  * starts. And the daemon, which saw its own socket close, re-dials at once: a same-token dial for a
  * launch whose connection still reads open <b>supersedes</b> that connection rather than being
  * refused, because nothing else can make it — see {@link #admitByToken}. A step's results that
- * still arrive on the superseded connection are kept: the daemon resends only a frame whose write
- * failed, so a late {@code StepFinished} there may be the only copy there is ({@link #onMessage}).
+ * still arrive on the superseded connection are kept: a late {@code StepFinished} there may come
+ * before the copy the daemon gives when the step is sent again ({@link #onMessage}).
  *
  * <p><b>Making a worktree is waited out for as long as it moves</b> (qits-2539). The wait for
  * {@code Initialized} — and for a {@code Continue}'s answer, which is the same fetch — used to be one
@@ -550,7 +552,8 @@ public class CiDaemonRegistry {
    * reconnect, and it waits {@link #reconnectGrace()} for it from now, as a dropped socket does.
    *
    * <p>{@code inFlight} is the step the daemon was sent, when one was in flight: it is sent again
-   * after the re-admission's {@code Ack} (a daemon ignores a step index it already ran), and its
+   * after the re-admission's {@code Ack} (a daemon never runs a step index twice, and answers a
+   * finished one with its {@code StepFinished} again, qits-3556), and its
    * output goes to {@code listener}. Null when no step was in flight — before the first, or between
    * two: the daemon then waits for its next {@code RunStep}.
    */
@@ -1345,13 +1348,14 @@ public class CiDaemonRegistry {
    *
    * <p><b>A connection superseded by its daemon's re-dial (qits-1728) still delivers results.</b>
    * The daemon re-holds only a frame whose write <em>failed</em>; one written to the old socket
-   * before it noticed the drop is never sent again, and a repeated {@code RunStep} for a step it
-   * already ran is ignored. So a {@link StepChunk}, {@link StepFinished}, {@link Initialized} or
-   * {@link InitFailed} arriving on the superseded connection may be the only copy the host will ever
-   * get, and is handled exactly as from the bound one — each is already safe twice: a chunk is
-   * deduplicated by its {@code seq}, a {@code StepFinished} completes only the step in flight with
-   * its index and only once, and a late {@code Initialized} never moves the phase back. Its {@code
-   * Hello}, {@code Heartbeat} and {@code AckReceived} are ignored, since they speak for a
+   * before it noticed the drop is not replayed. A {@code StepFinished} is still given again when
+   * the host repeats that step's {@code RunStep} (qits-3556), but chunks, {@link Initialized} and
+   * {@link InitFailed} are not. So a {@link StepChunk}, {@link StepFinished}, {@link Initialized}
+   * or {@link InitFailed} arriving on the superseded connection may be the first or only copy the
+   * host gets, and is handled exactly as from the bound one — each is already safe twice: a chunk
+   * is deduplicated by its {@code seq}, a {@code StepFinished} completes only the step in flight
+   * with its index and only once, and a late {@code Initialized} never moves the phase back. Its
+   * {@code Hello}, {@code Heartbeat} and {@code AckReceived} are ignored, since they speak for a
    * connection the launch no longer holds, and nothing from it counts towards the bound one's
    * liveness or ever closes the bound one. So is its {@link InitProgress} (qits-2539), for the
    * {@code Heartbeat}'s reason: it is advisory and never resent, the daemon sends the next one on
@@ -1796,7 +1800,8 @@ public class CiDaemonRegistry {
   /**
    * What a daemon that came back is owed, sent right after its {@code Ack}: the {@link RunStep}
    * again when one was sent and the step has not ended — the frame may have died with the old socket,
-   * and a daemon that already has it ignores a second — and then a {@link Cancel} that found no
+   * and a daemon that already has it runs it no second time, answering a finished one with its
+   * {@code StepFinished} again (qits-3556) — and then a {@link Cancel} that found no
    * socket to go out on. A first {@code Hello} is owed neither, so this is a no-op there.
    */
   private void resume(Launch launch) {
