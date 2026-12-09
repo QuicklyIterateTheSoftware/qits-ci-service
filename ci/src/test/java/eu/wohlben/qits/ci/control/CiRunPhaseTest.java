@@ -347,9 +347,31 @@ public class CiRunPhaseTest extends CiTestSupport {
   }
 
   @Test
+  public void aSucceededQaPhaseThatNeverReleasedIsRefusedWithoutClaimingATag() throws Exception {
+    // qits-3633: qits-ci-daemon-rr-41 was told its verdict "was spent on cutting the tag" when no
+    // tag had been cut — its BuildSuccessful had been lost on the way to qits-projects.
+    deliver(releaseRequest(REQUEST_ID, MERGED));
+    assertEquals(CiRunStatus.SUCCESS, runService.runsFor(repoId).get(0).status);
+
+    String message =
+        assertThrows(
+                ConflictException.class,
+                () ->
+                    runService.retryReleaseRequestPhase(
+                        repoId, REQUEST_ID, CiRunPhase.RELEASE_REQUEST))
+            .getMessage();
+    assertTrue(message.contains("succeeded"), message);
+    assertTrue(message.contains("nothing to ask again"), message);
+    assertTrue(message.contains("verdict stands"), message);
+    assertFalse(message.contains("tag"), message);
+    assertFalse(message.contains("released"), message);
+  }
+
+  @Test
   public void aSucceededQaPhaseIsRefusedBecauseItsVerdictWasSpentOnTheTag() throws Exception {
     deliver(releaseRequest(REQUEST_ID, MERGED));
     assertEquals(CiRunStatus.SUCCESS, runService.runsFor(repoId).get(0).status);
+    recordRelease("qits-phase-target");
 
     ConflictException refused =
         assertThrows(
@@ -365,6 +387,7 @@ public class CiRunPhaseTest extends CiTestSupport {
     assertTrue(message.contains("succeeded"), message);
     assertTrue(message.contains("nothing to ask again"), message);
     assertTrue(message.contains("spent on cutting the tag"), message);
+    assertTrue(message.contains("released " + VERSION), message);
     assertTrue(message.contains("release/" + REQUEST_ID), message);
   }
 

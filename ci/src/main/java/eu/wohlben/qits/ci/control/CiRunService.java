@@ -4925,7 +4925,11 @@ public class CiRunService {
               + ") — that question is still being answered");
     }
     if (newest.status == CiRunStatus.SUCCESS) {
-      throw new ConflictException(spentPhaseMessage(newest, releaseRequestId, phase));
+      Optional<String> released =
+          phase == CiRunPhase.RELEASE_REQUEST
+              ? publishReplay.releasedVersion(newest.repoId, releaseRequestId)
+              : Optional.empty();
+      throw new ConflictException(spentPhaseMessage(newest, releaseRequestId, phase, released));
     }
   }
 
@@ -4943,23 +4947,41 @@ public class CiRunService {
   /**
    * Why a phase that went green cannot be re-asked, said in words rather than as a status code.
    *
-   * <p>The QA arm names the mechanism on purpose: that verdict was <b>spent on cutting the tag</b>,
-   * and the branch it built — {@code release/<id>} — was deleted in the same operation that created
-   * it. An operator who pressed rerun expecting a fresh QA answer is told that, here, instead of
-   * being told it by a step container failing to clone a ref twenty seconds later.
+   * <p>The QA arm names the mechanism when it happened: a verdict the request <b>released</b> on
+   * was spent on cutting the tag, and the branch it built — {@code release/<id>} — was deleted in
+   * the same operation that created it. An operator who pressed rerun expecting a fresh QA answer
+   * is told that, here, instead of being told it by a step container failing to clone a ref twenty
+   * seconds later.
+   *
+   * <p><b>Only when it happened</b> (qits-3633). This used to say the tag was cut for every green QA
+   * run, and on 2026-12-09 it said so about qits-ci-daemon-rr-41, which had cut nothing — its
+   * verdict had been lost on the way to qits-projects. A request qits-ci heard no release for is
+   * told only that its run succeeded and the verdict stands.
+   *
+   * @param released the version the request released, {@code ""} for a release of unknown version,
+   *     or empty when qits-ci knows of none
    */
   private static String spentPhaseMessage(
-      CiRun succeeded, String releaseRequestId, CiRunPhase phase) {
+      CiRun succeeded, String releaseRequestId, CiRunPhase phase, Optional<String> released) {
     String request = requestName(succeeded, releaseRequestId);
+    if (phase == CiRunPhase.RELEASE_REQUEST && released.isPresent()) {
+      return "The QA phase of release request "
+          + request
+          + " succeeded (CI run "
+          + succeeded.id
+          + ") and the request released"
+          + (released.get().isBlank() ? "" : " " + released.get())
+          + ", so there is nothing to ask again: that verdict was spent on cutting the tag, and the"
+          + " fold it built (branch "
+          + succeeded.branch
+          + ") no longer exists.";
+    }
     if (phase == CiRunPhase.RELEASE_REQUEST) {
       return "The QA phase of release request "
           + request
           + " succeeded (CI run "
           + succeeded.id
-          + "), so there is nothing to ask again: that verdict was spent on cutting the tag, and the"
-          + " fold it built (branch "
-          + succeeded.branch
-          + ") no longer exists.";
+          + "), so there is nothing to ask again: its green verdict stands.";
     }
     return "The publish phase of release request "
         + request
