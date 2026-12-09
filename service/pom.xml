@@ -35,6 +35,17 @@
             <groupId>eu.wohlben.qits</groupId>
             <artifactId>qits-ingress-core</artifactId>
         </dependency>
+        <!-- The certificate in memory (qits-3258): replaces qits-ingress-core's file source and
+             key store, so a new certificate is served from the next handshake on. -->
+        <dependency>
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-certificates-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-certificates-golden-masters</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>au.com.dius.pact.consumer</groupId>
             <artifactId>junit5</artifactId>
