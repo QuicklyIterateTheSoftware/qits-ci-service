@@ -7,7 +7,7 @@
     <parent>
         <groupId>eu.wohlben.qits</groupId>
         <artifactId>qits-ci</artifactId>
-        <version>2026.1209.85838</version>
+        <version>2026.1209.200319</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
@@ -352,6 +352,12 @@
             <groupId>eu.wohlben.qits</groupId>
             <artifactId>qits-workspaces-goservice-pacts-qits-ci-service</artifactId>
             <version>${qits.workspaces-goservice-pacts-qits-ci-service.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-artifacts-goservice-pacts-qits-ci-service</artifactId>
+            <version>${qits.artifacts-goservice-pacts-qits-ci-service.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>

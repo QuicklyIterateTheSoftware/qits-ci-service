@@ -4,6 +4,7 @@ import eu.wohlben.qits.ci.events.BuildFailed;
 import eu.wohlben.qits.ci.events.BuildStatusChanged;
 import eu.wohlben.qits.ci.events.BuildSuccessful;
 import eu.wohlben.qits.ci.events.SoftwareRelease;
+import eu.wohlben.qits.ci.events.SoftwareReleaseUnchanged;
 import eu.wohlben.qits.ci.targethost.TargetLeaseChanged;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 
@@ -35,7 +36,8 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
  * <p><b>Why these types.</b> They are the whole of what crosses the wire: {@link BuildSuccessful} is
  * serialized on the way out and deserialized on the way back in (the round trip is one service),
  * {@link SoftwareRelease} is serialized on the way out and never read back here — qits-ci publishes
- * that name and subscribes to nothing under it — and the PUT body and the frame are the library's
+ * that name and subscribes to nothing under it, and {@link SoftwareReleaseUnchanged} (qits-3598)
+ * likewise — and the PUT body and the frame are the library's
  * own (below). A listener for a second event type needs
  * its class added here, and {@code EventWireReflectionTest} asserts that against the registered
  * listener beans rather than leaving it to be remembered.
@@ -113,6 +115,7 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
       BuildFailed.class,
       BuildStatusChanged.class,
       SoftwareRelease.class,
+      SoftwareReleaseUnchanged.class,
       RepositoryRenamed.class,
       ReleaseRequestStateChanged.class,
       ApprovalRequirementChanged.class,

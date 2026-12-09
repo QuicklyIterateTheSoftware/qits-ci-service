@@ -28,7 +28,7 @@ capability rather than a leftover — and none does.
 |---|---|
 | `ci/` | `eu.wohlben.qits.ci.*` — entity, persistence, dto, mapper, control, error. The pipeline itself. No web, no JAX-RS. |
 | `service/` | `eu.wohlben.qits.ci.api` — the run read surface, the manual event trigger and the exception mapper — plus `…ci.bus`, where every domain event arrives, and `…ci.daemonhost`, the step-container control plane (below). There is no filter in front of the one write: it calls `MachineAuth` (qits-auth-core) itself. |
-| `ci-events/` | `eu.wohlben.qits.ci.events` — the events this service announces: `BuildSuccessful`/`BuildFailed` for a finished run's verdict, `BuildStatusChanged` for every transition of a run's row, `SoftwareRelease` once per artifact a release pipeline declared (the `Runner*` lifecycle events went with the runners in epic qits-1481). Depends on the published `qits-eventstream` jar and nothing else. |
+| `ci-events/` | `eu.wohlben.qits.ci.events` — the events this service announces: `BuildSuccessful`/`BuildFailed` for a finished run's verdict, `BuildStatusChanged` for every transition of a run's row, `SoftwareRelease` once per artifact a release pipeline declared, `SoftwareReleaseUnchanged` once per `publish: if-changed` artifact a release settled UNCHANGED (qits-3598) (the `Runner*` lifecycle events went with the runners in epic qits-1481). Depends on the published `qits-eventstream` jar and nothing else. |
 
 `ci/` is a library jar. **`service/` is the application** — it carries
 `<packaging>quarkus</packaging>` and produces a process, as a JVM fast-jar or as a native binary:
@@ -114,11 +114,12 @@ rest of qits it reaches over a URL it is configured with:
 | out | where the git host answers: ci reads a commit's pipeline config off its content routes — `<base>/git/<projectId>/<repoName>/blob/<rev>/<path>` and `…/tree/<rev>[/<path>]` for a run whose push carried the public pair, `<base>/git/<repoId>/…` for one that did not — and, with no `qits.ci.projects-url` set, its candidate listing off `GET <base>/git` → `{"repositories": [...]}` | `qits.ci.git-host-url` |
 | out | `GET <git host>/githost/api/repository-records` → `{"repositories": [{id, projectId, name, mainBranch, …}]}` — the githost's repository rows (qits-3387; qits-projects' `GET /projects/api/repositories` until then): the candidate list an arriving event is evaluated against, and the only place the public `(projectId, name)` pair can be read. Read only while `qits.ci.projects-url` is set, which stays the kill switch: **unset by default** outside prod, and with no value ci falls back to the git host's storage listing, which is what a clone-alone build needs | `qits.ci.git-host-url`, switched by `qits.ci.projects-url` |
 | out | `GET <base>/projects/api/repositories/{repoId}/release-requests` → `{"requests": [{id, qualifiedId, state, mergedSha, …}]}` — a `contracts.mirror` counterpart's release requests, whose open folds the pact parity check reads (qits-2604). Unset, the counterpart is read at its release alone | `qits.ci.projects-url` |
-| out | `GET <base>/projects/api/projects` → `{"entries": [{"project": {id, slug, …}}]}` — each project's slug, which `BuildStatusChanged`, `BuildSuccessful`, `BuildFailed` and `SoftwareRelease` name a project by (`projectId`, epic qits-2909, qits-2950). Read once and kept, re-read on an unknown id (at most once a minute) or after 15 minutes. Unset or unreadable, an event names its project by the id the run row holds | `qits.ci.projects-url` |
+| out | `GET <base>/projects/api/projects` → `{"entries": [{"project": {id, slug, …}}]}` — each project's slug, which `BuildStatusChanged`, `BuildSuccessful`, `BuildFailed`, `SoftwareRelease` and `SoftwareReleaseUnchanged` name a project by (`projectId`, epic qits-2909, qits-2950). Read once and kept, re-read on an unknown id (at most once a minute) or after 15 minutes. Unset or unreadable, an event names its project by the id the run row holds | `qits.ci.projects-url` |
 | out | the git host **as a step container clones from it**: `https://githost.qits.<domain>/git/<projectId>/<repoName>`, the public name | composed from `qits.ci.domain` (`QITS_DOMAIN`); no key of its own |
 | out | where a step container downloads the daemon binary from: `https://registry.qits.<domain>/artifacts/daemons/qits-ci-daemon/<version>`, presenting the run's token | `qits.ci.domain` + the version of the pinned `qits-ci-daemon-protocol` dependency (or `qits.ci.daemon-version-override`, the emergency hatch) |
 | out | `PUT /events/api/events/{uuid}` — one `BuildSuccessful` per **green** run, idempotent (the `RunAnnouncer` seam), and the **only** thing a green run announces | `qits.events.url`, `qits.eventstream.enabled` |
 | out | the same route — one `SoftwareRelease` per artifact a green **release pipeline** declared (the `ReleaseAnnouncer` seam), and **only once an `SCMRelease` for the same (repository, version) has been seen** — see "The release join" | the same two keys |
+| out | the same route — one `SoftwareReleaseUnchanged` per `publish: if-changed` artifact the join settled UNCHANGED (qits-3598): `version` is the release that declared it, `unchangedSince` the stored version it relies on, `packageType`/`packageName` spelled as `SoftwareRelease` would. Its own signature, so no `SoftwareRelease` consumer hears it; marked on `ci_release_announcement.unchanged_announced_at` (V48), and every row settled before that column existed is announced once by the boot sweep | the same two keys |
 | out | `ws://…/events/stream` — dialled out and held open, carrying what qits-events broadcasts back | the same two keys; the address is derived, never configured twice |
 | out | `POST/DELETE/GET /idp/api/tokens` — one `ci-run` TOKEN per run, minted at the run's first step and deleted when the run closes: every step clones, downloads, publishes and dials with it, and it is the step's only credential. It is minted before the run's lease is asked for | `quarkus.oidc-client.qits.auth-server-url` + `…client-id` / `…credentials.secret`, `quarkus.oidc-client.qits.client-enabled` |
 | out | `GET/DELETE /idp/api/clients` and `/idp/api/tokens` once at boot (`LegacyRunnerClients`) — the retired runners' `ci-runner` clients and `ci-runner-registration` tokens given back. A run commissions no client (qits-515) | the same keys as the row above |
@@ -1289,6 +1290,16 @@ release facts in `ci_scm_release`, and `service/…/bus/ScmReleaseListener` is t
 that records them (`consumerId` `ci-release-facts`). A boot sweep pairs anything a crash left owed.
 An announcement is published before its row is marked, so the failure this favours is announcing
 twice rather than not at all.
+
+**An UNCHANGED decision is announced too, under its own name** (qits-3598). A `publish: if-changed`
+artifact the store already holds unchanged at an older version `v` is settled `UNCHANGED`,
+`unchanged_since = v`, and publishes **`SoftwareReleaseUnchanged`** — never `SoftwareRelease`, because
+no new version exists and every `SoftwareRelease` consumer acts on one. Its payload is the
+`SoftwareRelease` coordinate (`repository`, `projectId`, `repoId`, `repoName`, `version`,
+`packageType`, `packageName`) plus `unchangedSince`, `runId` and `releaseRequestQualifiedId`, so
+qits-artifacts learns that a live repository relies on `v`. The row's own marker is
+`unchanged_announced_at` (V48); the boot sweep announces every UNCHANGED row still owed — the backfill
+of every row settled before the column, once each — and skips a row with no `unchanged_since`.
 
 The event's name and its three payload fields are strings on this side — qits-projects publishes
 no vocabulary jar — and `ScmReleaseContractTest` is what keeps them honest: a transcription of that

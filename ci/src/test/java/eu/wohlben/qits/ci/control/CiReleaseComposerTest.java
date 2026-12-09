@@ -229,6 +229,47 @@ public class CiReleaseComposerTest {
     }
   }
 
+  /**
+   * qits-3658: a fold whose own release.yml is refused composes the QA half alone — the selection
+   * and checkout every QA half has, one step that refuses first, no artifacts — and it reads back.
+   */
+  @Test
+  public void aRefusedSlotFileComposesAQaHalfThatOnlyRefuses() throws Exception {
+    String sentence = ".config/qits/release.yml is not a usable release slot file: it's 'broken'";
+    String document = CiReleaseComposer.refusal(REPO, sentence);
+
+    CiEventTrigger trigger = new CiEventTriggerParser().parse(CiReleaseSlotParser.CONFIG_PATH, document);
+    assertEquals(CiReleaseComposer.RELEASE_REQUEST_EVENT, trigger.eventName());
+    assertEquals(
+        new CiEventTrigger.Checkout(
+            CiReleaseComposer.RELEASE_REQUEST_BRANCH_PATH,
+            CiReleaseComposer.RELEASE_REQUEST_SHA_PATH,
+            false),
+        trigger.checkout());
+    assertEquals(List.of(), trigger.artifacts());
+    assertEquals(1, trigger.pipeline().steps().size());
+    assertEquals(CiReleaseComposer.REFUSAL_NAME, trigger.pipeline().steps().get(0).name());
+    assertTrue(
+        document.startsWith("# Composed by qits-ci from " + CiReleaseSlotParser.CONFIG_PATH + ".\n"),
+        "composed from no archetype: " + document);
+
+    // The same selection and checkout as an ordinary composition's QA half, byte for byte.
+    String composed =
+        CiReleaseComposer.compose(REPO, slots("release-request:\n  - script: ./mvnw verify\n"), null, null, false)
+            .releaseRequestDocument();
+    String selection = composed.substring(composed.indexOf("event: "), composed.indexOf("steps:\n"));
+    assertTrue(document.contains(selection), document);
+
+    // And the step really refuses: the sentence verbatim, exit 1, before the prelude.
+    Process process =
+        new ProcessBuilder("sh", "-c", trigger.pipeline().steps().get(0).script())
+            .redirectErrorStream(true)
+            .start();
+    String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertEquals(1, process.waitFor(), output);
+    assertEquals("qits-ci: this fold is refused: " + sentence + "\n", output);
+  }
+
   @Test
   public void aRepositorySlotReplacesTheArchetypesEntirely() {
     CiReleaseComposer.Composed composed =

@@ -160,6 +160,15 @@ public class CiReleaseAnnouncement extends PanacheEntityBase {
   public String unchangedSince;
 
   /**
+   * When {@code SoftwareReleaseUnchanged} was published for this row (qits-3598, V48), or null while
+   * it is owed — and null forever on a row that is not {@link #DECISION_UNCHANGED}, or one with no
+   * {@link #unchangedSince}. Its own marker beside {@link #announcedAt}, which keeps meaning
+   * "settled": an UNCHANGED row is settled when it is decided, and announced when this is written.
+   */
+  @Column(name = "unchanged_announced_at")
+  public Instant unchangedAnnouncedAt;
+
+  /**
    * Which section of {@code release.yml} declared the artifact — {@code artifacts} or {@code
    * contracts} — as the composed trigger document marked it (V31, qits-666). On the owed row for
    * {@link #publish}'s reason; it leaves on {@code SoftwareRelease.section}. Null on a row owed

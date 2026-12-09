@@ -151,6 +151,29 @@ public class CiPublishReplay {
    * belongs to one repository. Anything else is another repository's release, and a caller scoped
    * to this one must not start it.
    */
+  /**
+   * Whether this request released in this repository, as far as qits-ci knows: the version of its
+   * recorded {@code SCMRelease}, {@code ""} when it has a publish run but no recorded fact, or empty
+   * when neither — no tag was cut that qits-ci heard of (qits-3633). The rerun door reads it to say
+   * why a green QA verdict cannot be asked again, rather than claiming a tag nobody cut.
+   */
+  public Optional<String> releasedVersion(String repoId, String releaseRequestId) {
+    return QuarkusTransaction.requiringNew()
+        .call(
+            () -> {
+              Optional<CiScmRelease> fact =
+                  releases
+                      .findByReleaseRequest(releaseRequestId)
+                      .filter(found -> belongsTo(found, repoId, releaseRequestId));
+              if (fact.isPresent()) {
+                return Optional.of(fact.get().version == null ? "" : fact.get().version);
+              }
+              return runs.findNewestForReleaseRequestPhase(
+                      repoId, releaseRequestId, CiRunPhase.RELEASE)
+                  .map(run -> "");
+            });
+  }
+
   private boolean belongsTo(CiScmRelease fact, String repoId, String releaseRequestId) {
     return repoId.equals(fact.repoId)
         || repoId.equals(fact.repoName)

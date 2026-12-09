@@ -2,6 +2,7 @@ package eu.wohlben.qits.ci.bus;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -89,6 +90,34 @@ public class AnnouncedProjectSlugTest {
         "qits/qits-ci", AT, null, null, "artifacts", null, "qits-ci-service-rr-1");
 
     assertEquals(SLUG, awaitPayloadOf(runId, "SoftwareRelease").get("projectId").asText());
+  }
+
+  /**
+   * qits-3598: an UNCHANGED decision reaches the bus as {@code SoftwareReleaseUnchanged}, naming its
+   * project by slug like every other publish here, and as no {@code SoftwareRelease} at all.
+   */
+  @Test
+  public void anUnchangedDecisionIsItsOwnEventAndNamesItsProjectBySlug() throws Exception {
+    String runId = UUID.randomUUID().toString();
+
+    releases.onArtifactUnchanged(
+        runId, "repo", PROJECT_ID, "qits-workspaces-goservice", "2026.1209.1933", "maven",
+        "eu.wohlben.qits:qits-workspaces-golden-masters", "2026.1126.230805", AT, null,
+        "qits-workspaces-goservice-rr-4");
+
+    JsonNode payload = awaitPayloadOf(runId, "SoftwareReleaseUnchanged");
+    assertEquals(SLUG, payload.get("projectId").asText());
+    assertEquals("repo", payload.get("repository").asText());
+    assertEquals("repo", payload.get("repoId").asText());
+    assertEquals("qits-workspaces-goservice", payload.get("repoName").asText());
+    assertEquals("2026.1209.1933", payload.get("version").asText());
+    assertEquals("maven", payload.get("packageType").asText());
+    assertEquals(
+        "eu.wohlben.qits:qits-workspaces-golden-masters", payload.get("packageName").asText());
+    assertEquals("2026.1126.230805", payload.get("unchangedSince").asText());
+    assertEquals(
+        "qits-workspaces-goservice-rr-4", payload.get("releaseRequestQualifiedId").asText());
+    assertTrue(payloadsOf(runId, "SoftwareRelease").isEmpty(), "never a SoftwareRelease");
   }
 
   @Test

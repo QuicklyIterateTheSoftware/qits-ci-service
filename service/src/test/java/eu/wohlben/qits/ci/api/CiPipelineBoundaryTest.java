@@ -327,7 +327,9 @@ public class CiPipelineBoundaryTest {
             .getString("message");
     assertTrue(message.contains("succeeded"), message);
     assertTrue(message.contains("nothing to ask again"), message);
-    assertTrue(message.contains("spent on cutting the tag"), message);
+    // No release was cut for this request, so the refusal does not claim one (qits-3633).
+    assertTrue(message.contains("verdict stands"), message);
+    assertFalse(message.contains("spent on cutting the tag"), message);
   }
 
   @Test
@@ -374,6 +376,56 @@ public class CiPipelineBoundaryTest {
         .post("/ci/api/runs/rerun")
         .then()
         .statusCode(400);
+  }
+
+  @Test
+  public void onlyIfMissingIsAPublishOnlyModeThatNeverReFiresAnExistingRun() throws Exception {
+    // qits-3655: qits-projects' sweep asks with onlyIfMissing, and a red run is a person's to re-fire.
+    String repoId = seedReleaseRequestOrigin();
+    String requestId = "rr-" + UUID.randomUUID();
+    fakeRunner.script(0, new StepResult(1, false, StepOutcome.OK, "boom"));
+    foldAndTrigger(repoId, requestId);
+    Map<String, Object> failed = awaitTerminalRun(repoId);
+    assertEquals("FAILED", failed.get("status"));
+
+    // The QA phase is not a word this mode takes: the {"message": …} envelope, nothing re-fired.
+    given()
+        .contentType(ContentType.JSON)
+        .body(onlyIfMissingBody(repoId, requestId, "RELEASE_REQUEST"))
+        .when()
+        .post("/ci/api/runs/rerun")
+        .then()
+        .statusCode(400)
+        .body("message", org.hamcrest.Matchers.containsString("onlyIfMissing"));
+
+    // No publish run and no release recorded for the request: the ordinary no-run 409.
+    given()
+        .contentType(ContentType.JSON)
+        .body(onlyIfMissingBody(repoId, requestId, "RELEASE"))
+        .when()
+        .post("/ci/api/runs/rerun")
+        .then()
+        .statusCode(409)
+        .body("message", org.hamcrest.Matchers.containsString("has no RELEASE run"));
+    assertEquals(1, listRuns(repoId).size(), "neither answer started anything");
+
+    // An explicit false is today's door: the failed QA run is re-fired.
+    given()
+        .contentType(ContentType.JSON)
+        .body(
+            """
+            {"repoId":"%s","releaseRequestId":"%s","phase":"RELEASE_REQUEST","onlyIfMissing":false}"""
+                .formatted(repoId, requestId))
+        .when()
+        .post("/ci/api/runs/rerun")
+        .then()
+        .statusCode(202);
+  }
+
+  private static String onlyIfMissingBody(String repoId, String releaseRequestId, String phase) {
+    return """
+        {"repoId":"%s","releaseRequestId":"%s","phase":"%s","onlyIfMissing":true}"""
+        .formatted(repoId, releaseRequestId, phase);
   }
 
   /** The body the door takes: the only identity a release request holds. */

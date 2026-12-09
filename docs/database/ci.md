@@ -32,6 +32,7 @@ erDiagram
     string section "length 16"
     string skip_reason "length 16"
     string trigger_event_id
+    instant unchanged_announced_at
     string unchanged_since "length 128"
     string version "not null"
   }

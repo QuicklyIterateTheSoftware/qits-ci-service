@@ -316,6 +316,10 @@ public class CiSchemaTest {
     assertEquals("character varying", columnType("ci_release_announcement", "publish"));
     assertEquals("character varying", columnType("ci_release_announcement", "decision"));
     assertEquals("character varying", columnType("ci_release_announcement", "unchanged_since"));
+    // V48 (qits-3598): the UNCHANGED decision's own announcement marker, nullable — every row
+    // settled before it reads null, which is what makes it owed to the boot sweep.
+    assertEquals(
+        "timestamp with time zone", columnType("ci_release_announcement", "unchanged_announced_at"));
     try (Connection connection = ci.getConnection()) {
       connection.setAutoCommit(false);
       try (PreparedStatement row =

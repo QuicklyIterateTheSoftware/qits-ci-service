@@ -1169,7 +1169,9 @@ public class CiEventTriggerService {
     static final ReleaseSlots NONE = new ReleaseSlots(false, null, null);
 
     /**
-     * The file is there and composes no run for this event — a declaration, and equally final.
+     * The file is there and composes no run for this event — a declaration, and equally final. Also
+     * an {@code SCMRelease} whose {@code release.yml} is refused as committed content; a release
+     * request's fold in that state gets a refusing QA run instead (qits-3658).
      *
      * <p><b>The same value as {@link #NONE}, and still spelled separately.</b> They stopped
      * differing when the supersession went: {@code present} existed so that a slot file which was
@@ -1248,8 +1250,10 @@ public class CiEventTriggerService {
    *
    * <p><b>That look has the slot file's own two failures.</b> A local read that comes back {@code
    * UNREACHABLE} is {@link ReleaseSlots#UNREADABLE} — owed, exactly like the slot file's — and a
-   * name that is in neither place, or a local recipe that does not parse, is committed content:
-   * {@link ReleaseSlots#NO_RUN}, settled.
+   * name that is in neither place, or a local recipe that does not parse, is committed content,
+   * settled: for a {@code ReleaseRequestChanged} a QA run that refuses the fold ({@link
+   * CiReleaseComposer#refusal}, qits-3658), for an {@code SCMRelease} {@link ReleaseSlots#NO_RUN}.
+   * A slot file that does not parse or compose is answered the same way.
    *
    * <p><b>ABSENT and UNREACHABLE are still different answers, and the distinction is more
    * load-bearing now rather than less.</b> {@code ABSENT} is a 404 at a rev the host has already
@@ -1313,14 +1317,15 @@ public class CiEventTriggerService {
     if (found.status() != CiConfigSource.FileLookup.Status.FOUND) {
       return ReleaseSlots.NONE;
     }
+    boolean qa = CiReleaseComposer.RELEASE_REQUEST_EVENT.equals(arrival.eventName());
     ComposeAttempt attempt =
         attemptCompose(
             repo,
             repoId,
             rev,
             found.content(),
-            "no release run",
-            CiReleaseComposer.RELEASE_REQUEST_EVENT.equals(arrival.eventName()));
+            qa ? "a QA run that refuses the fold is recorded" : "no release run",
+            qa);
     if (attempt.outcome() == ComposeOutcome.ARCHETYPE_UNREADABLE
         || attempt.outcome() == ComposeOutcome.DEPLOYMENTS_UNREADABLE
         || attempt.outcome() == ComposeOutcome.PACTS_UNREADABLE) {
@@ -1333,7 +1338,14 @@ public class CiEventTriggerService {
       return ReleaseSlots.UNREADABLE;
     }
     if (attempt.composed() == null) {
-      return ReleaseSlots.NO_RUN;
+      // COMMITTED CONTENT qits-ci REFUSES (UNPARSEABLE, ARCHETYPE_UNKNOWN, UNCOMPOSABLE): final, so
+      // settled either way. A release request is owed a VERDICT on its fold, and no run is no
+      // verdict — its CI hung PENDING with nothing to retry (qits-3658) — so its QA is a run that
+      // refuses the fold with the attempt's own sentence: red, BuildFailed, the request REJECTED,
+      // as a qits-1400 refusal is. A release of a tag has no gate left to answer, so no run.
+      return qa
+          ? new ReleaseSlots(false, CiReleaseComposer.refusal(repo, attempt.detail()), null)
+          : ReleaseSlots.NO_RUN;
     }
     String document = documentFor(attempt.composed(), arrival.eventName());
     // No document is no run, and a run that does not exist records no archetype: the identity is

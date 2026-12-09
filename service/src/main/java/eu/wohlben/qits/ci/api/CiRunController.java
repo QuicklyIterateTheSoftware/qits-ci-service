@@ -211,7 +211,8 @@ public class CiRunController {
   /**
    * What qits-projects sends to re-ask one phase of one release request: the repository, the request,
    * and which phase of the release. All three are required — see {@link #rerunReleaseRequestPhase}
-   * for why this triple and not a run id.
+   * for why this triple and not a run id. {@code onlyIfMissing} is optional (qits-3655): an
+   * automatic caller's mode that only ever starts a publish run that is missing.
    */
   public record RerunReleaseRequestPhaseRequest(
       @Schema(description = "The repository whose run to re-fire", required = true) String repoId,
@@ -222,7 +223,16 @@ public class CiRunController {
                   "Which phase of the release to re-fire: RELEASE_REQUEST (QA) or RELEASE (publish)",
               required = true,
               enumeration = {"RELEASE_REQUEST", "RELEASE"})
-          String phase) {}
+          String phase,
+      @Schema(
+              description =
+                  "Only start a publish run that is missing (qits-3655): with phase RELEASE and no"
+                      + " publish run, the release's recorded SCMRelease is replayed as without it;"
+                      + " any existing publish run, whatever its status, is a 409 and nothing is"
+                      + " retried. RELEASE only — with RELEASE_REQUEST it is a 400. Absent or false"
+                      + " is the ordinary rerun",
+              required = false)
+          Boolean onlyIfMissing) {}
 
   /**
    * A repository's runs, newest-first — without step output (fetch a single run for that). The
@@ -1061,7 +1071,11 @@ public class CiRunController {
       responseCode = "202",
       description = "A new run has been accepted and queued",
       content = @Content(schema = @Schema(implementation = RetryRunResponse.class)))
-  @APIResponse(responseCode = "400", description = "The repository id, the release request id or the phase is missing or invalid")
+  @APIResponse(
+      responseCode = "400",
+      description =
+          "The repository id, the release request id or the phase is missing or invalid, or"
+              + " onlyIfMissing was set with a phase other than RELEASE")
   @APIResponse(
       responseCode = "403",
       description =
@@ -1074,7 +1088,8 @@ public class CiRunController {
           "That phase has no run yet, its newest run is still going, or it succeeded — a succeeded"
               + " phase has nothing to ask again. A RELEASE phase with no run is first asked for"
               + " from the release's own SCMRelease, and is refused only when qits-ci recorded no"
-              + " release for the request or the release declares no publish pipeline")
+              + " release for the request or the release declares no publish pipeline. With"
+              + " onlyIfMissing, any existing publish run is a 409, whatever its status")
   @APIResponse(
       responseCode = "503",
       description =
@@ -1087,6 +1102,12 @@ public class CiRunController {
     CiIdentifiers.requireRepoId(request.repoId());
     String releaseRequestId = requireReleaseRequestId(request.releaseRequestId());
     CiRunPhase phase = requirePhase(request.phase());
+    boolean onlyIfMissing = Boolean.TRUE.equals(request.onlyIfMissing());
+    if (onlyIfMissing && phase != CiRunPhase.RELEASE) {
+      throw new BadRequestException(
+          "onlyIfMissing applies to the RELEASE phase only — a missing publish run is the one thing"
+              + " it starts");
+    }
     String projectScope = cancellationScope();
     if (projectScope != null) {
       requireRepositoryInProject(request.repoId(), projectScope);
@@ -1094,7 +1115,9 @@ public class CiRunController {
     return Response.accepted()
         .entity(
             new RetryRunResponse(
-                runService.retryReleaseRequestPhase(request.repoId(), releaseRequestId, phase).id))
+                runService.retryReleaseRequestPhase(
+                        request.repoId(), releaseRequestId, phase, onlyIfMissing)
+                    .id))
         .build();
   }
 
