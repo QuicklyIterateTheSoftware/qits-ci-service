@@ -33,9 +33,10 @@ import org.junit.jupiter.api.Test;
  *
  * <p><b>The contrast this class exists to hold is the last two sections' against each other.</b>
  * Broken committed content — an archetype that exists nowhere, a local recipe or a slot file that
- * will not parse — is
- * no run <em>and the event is settled</em>: a person declared that, the declaration is final, and
- * retrying it forever would be asking a git host to change somebody's mind. A slot file that could
+ * will not parse — is settled: a person declared that, the declaration is final, and retrying it
+ * forever would be asking a git host to change somebody's mind. On a release request's fold it is
+ * a red QA run that refuses the fold (qits-3658), since the request is owed a verdict; on a release
+ * it is no run. A slot file that could
  * not be READ — or a look for a local recipe that could not be made — is no run and the event
  * <em>stays owed</em>: nothing was learned, and every repository
  * in the estate now keeps its whole release cycle in that one file, so settling on a blip is what
@@ -1035,39 +1036,69 @@ public class CiReleaseSlotTriggerTest extends CiTestSupport {
     assertFalse(stillOwed(arrival.eventId()), "settled, for the same reason the missing half is");
   }
 
-  // --- broken committed content: no run, and the event IS settled -----------------------------------
+  // --- broken committed content: a refusing QA run, and the event IS settled -----------------------
 
-  @Test
-  public void anUnknownArchetypeIsNoRunAndIsSettled() throws Exception {
-    // The contrast with the case above, and it is the whole reason that one needs a ledger seam to
-    // be asserted at all. This failure is a person's declaration: the slot file names an archetype
-    // that is neither in the repository at the fold nor packaged into this qits-ci, and it will name
-    // it just as wrongly on the next sweep and the one after. No run — the engine's standing rule that an unreadable candidate is never a run — and
-    // the event is settled, because retrying it is asking a git host to change somebody's mind.
-    seedSlots("archetype: does-not-exist\n");
-
-    CiEventTriggerService.Arrival arrival = releaseRequest();
-    deliverThroughTheLedger(arrival);
-
-    assertEquals(List.of(), runService.runsFor(repoId));
+  /**
+   * A release request's fold whose {@code release.yml} is refused as committed content (qits-3658):
+   * one red QA run at the fold whose one executed step printed the refusal and {@code expected},
+   * one {@code BuildFailed}, and the event settled. It used to be no run at all, which left the
+   * request's CI PENDING forever with nothing a phase retry could re-fire.
+   */
+  private CiRun assertRefusedFold(CiEventTriggerService.Arrival arrival, String expected) {
+    List<CiRun> recorded = runService.runsFor(repoId);
+    assertEquals(1, recorded.size(), "a refusal is a verdict, not silence");
+    CiRun run = recorded.get(0);
+    assertEquals(MERGED_SHA, run.commitSha, "at the fold the file was read at");
+    assertEquals(CiRunStatus.FAILED, run.status, "red, so the request is REJECTED");
+    assertEquals(CiReleaseSlotParser.CONFIG_PATH, run.configPath);
+    assertEquals("a1b2c3", run.releaseRequestId);
+    assertNull(run.archetypeName, "nothing was composed from any recipe");
+    assertEquals(1, fakeRunner.executed().size(), "the one QA step refuses");
+    String output = runService.stepsFor(run.id).get(0).output;
+    assertTrue(output.contains("qits-ci: this fold is refused: "), output);
+    assertTrue(output.contains(expected), output);
+    assertEquals(1, announcer.failed().size(), "BuildFailed is what qits-projects rejects on");
+    assertEquals(List.of(), announcer.announced());
     assertFalse(stillOwed(arrival.eventId()), "broken committed content is final, not retryable");
+    return run;
   }
 
   @Test
-  public void aLocalArchetypeThatDoesNotParseIsNoRunSettledAndNotThePackagedCopy()
-      throws Exception {
-    // A BROKEN SHADOW IS FINAL. The repository replaced spa-frontend and the replacement is not a
-    // recipe; the platform packages a perfectly good one under that name. Composing from it instead
-    // would run a pipeline the repository explicitly did not ask for and report it green — so: no
-    // run, and settled, because these bytes are committed at the fold and a sweep cannot change them.
-    seedSlots("archetype: spa-frontend\n");
-    seedArchetype("spa-frontend", "archetype: another\n");
+  public void anUnknownArchetypeIsRefusedByARedQaRunAndIsSettled() throws Exception {
+    // The contrast with the case above, and it is the whole reason that one needs a ledger seam to
+    // be asserted at all. This failure is a person's declaration: the slot file names an archetype
+    // that is neither in the repository at the fold nor packaged into this qits-ci, and it will name
+    // it just as wrongly on the next sweep and the one after. So the event is settled, because
+    // retrying it is asking a git host to change somebody's mind — and the request gets its verdict.
+    seedSlots("archetype: does-not-exist\n");
+    runTheScripts();
 
     CiEventTriggerService.Arrival arrival = releaseRequest();
     deliverThroughTheLedger(arrival);
 
-    assertEquals(List.of(), runService.runsFor(repoId), "not the packaged recipe in its place");
-    assertFalse(stillOwed(arrival.eventId()), "broken committed content is final, not retryable");
+    assertRefusedFold(arrival, "names release archetype 'does-not-exist'");
+  }
+
+  @Test
+  public void aLocalArchetypeThatDoesNotParseIsRefusedSettledAndNotThePackagedCopy()
+      throws Exception {
+    // A BROKEN SHADOW IS FINAL. The repository replaced spa-frontend and the replacement is not a
+    // recipe; the platform packages a perfectly good one under that name. Composing from it instead
+    // would run a pipeline the repository explicitly did not ask for and report it green — so the
+    // fold is refused, and settled, because these bytes are committed at the fold and a sweep cannot
+    // change them.
+    seedSlots("archetype: spa-frontend\n");
+    seedArchetype("spa-frontend", "archetype: another\n");
+    runTheScripts();
+
+    CiEventTriggerService.Arrival arrival = releaseRequest();
+    deliverThroughTheLedger(arrival);
+
+    CiRun run = assertRefusedFold(arrival, "names release archetype 'spa-frontend'");
+    assertFalse(
+        run.triggerConfig.contains(CiReleaseArchetypes.sourcePath("spa-frontend")),
+        "not the packaged recipe in its place: " + run.triggerConfig);
+    assertFalse(run.triggerConfig.contains("npm_hosted_origin"), run.triggerConfig);
   }
 
   @Test
@@ -1085,15 +1116,42 @@ public class CiReleaseSlotTriggerTest extends CiTestSupport {
   }
 
   @Test
-  public void anUnparseableSlotFileIsNoRunAndIsSettled() throws Exception {
+  public void anUnparseableSlotFileIsRefusedByARedQaRunAndIsSettled() throws Exception {
     // The same contrast, one failure earlier: these bytes are committed and will not parse today or
     // on any sweep. The fix is a commit, and a commit arrives as its own event.
     seedSlots("archetpye: spa-frontend\n");
+    runTheScripts();
 
     CiEventTriggerService.Arrival arrival = releaseRequest();
     deliverThroughTheLedger(arrival);
 
+    assertRefusedFold(arrival, "is not a usable release slot file");
+  }
+
+  @Test
+  public void aContractsSectionDeclaringNoTreeIsRefusedByARedQaRun() throws Exception {
+    // THE REPORTED CASE (qits-3658): `contracts:` naming an application and none of the trees it
+    // publishes. The parser refuses it with a good sentence, and that sentence is what the request
+    // shows — rather than a CI gate PENDING forever.
+    seedSlots("archetype: spa-frontend\ncontracts:\n  application: qits-target\n");
+    runTheScripts();
+
+    CiEventTriggerService.Arrival arrival = releaseRequest();
+    deliverThroughTheLedger(arrival);
+
+    assertRefusedFold(arrival, "declares none of");
+  }
+
+  @Test
+  public void anUnparseableSlotFileOnAReleaseIsStillNoRunAndIsSettled() throws Exception {
+    // A release of a tag has no gate left to answer: the refusing QA run is a release request's.
+    seedSlots("archetpye: spa-frontend\n");
+
+    CiEventTriggerService.Arrival arrival = release();
+    deliverThroughTheLedger(arrival);
+
     assertEquals(List.of(), runService.runsFor(repoId));
+    assertEquals(List.of(), announcer.failed());
     assertFalse(stillOwed(arrival.eventId()), "broken committed content is final, not retryable");
   }
 

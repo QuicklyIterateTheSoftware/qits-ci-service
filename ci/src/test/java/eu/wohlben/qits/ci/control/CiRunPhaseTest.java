@@ -420,6 +420,49 @@ public class CiRunPhaseTest extends CiTestSupport {
     assertTrue(refused.getMessage().contains("has no RELEASE run"), refused.getMessage());
   }
 
+  @Test
+  public void aFoldWhoseReleaseYmlIsRefusedHasAQaPhaseTheDoorReFires() throws Exception {
+    // qits-3658: a release.yml qits-ci refuses used to record no run at all, so the request's CI sat
+    // PENDING and this door answered 409 "has no RELEASE_REQUEST run". The fold is refused by a red
+    // QA run now, and that run is what the door re-fires — red again until the file is fixed, but a
+    // verdict either way. The repository here is on release.yml alone, not the hand-written pair.
+    fakeConfig.putTriggers(repoId, "main", HEAD);
+    fakeConfig.putFile(repoId, MERGED, CiReleaseSlotParser.CONFIG_PATH, "archetpye: spa-frontend\n");
+    fakeRunner.answer(
+        spec -> {
+          try {
+            Process process =
+                new ProcessBuilder("sh", "-c", spec.script()).redirectErrorStream(true).start();
+            String output =
+                new String(
+                    process.getInputStream().readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            process.waitFor();
+            return new CiStepRunner.StepResult(
+                process.exitValue(), false, CiStepRunner.StepOutcome.OK, output);
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+        });
+    deliver(releaseRequest(REQUEST_ID, MERGED));
+    CiRun refused = runService.runsFor(repoId).get(0);
+    assertEquals(CiRunStatus.FAILED, refused.status);
+    assertEquals(CiRunPhase.RELEASE_REQUEST, refused.phase);
+
+    CiRun refired =
+        runService.retryReleaseRequestPhase(repoId, REQUEST_ID, CiRunPhase.RELEASE_REQUEST);
+    suiteRunner.awaitIdle();
+    forgetLoadedEntities();
+
+    assertNotEquals(refused.id, refired.id);
+    CiRun stored = runService.requireRun(refired.id);
+    assertEquals(refused.id, stored.retryOfRunId);
+    assertEquals(CiRunPhase.RELEASE_REQUEST, stored.phase);
+    assertEquals(CiRunStatus.FAILED, stored.status, "the file is still refused at that fold");
+    String output = runService.stepsFor(stored.id).get(0).output;
+    assertTrue(output.contains("this fold is refused"), output);
+  }
+
   // --- a publish phase that never ran (qits-3217) --------------------------------------------------
 
   @Inject CiPublishReplay publishReplay;

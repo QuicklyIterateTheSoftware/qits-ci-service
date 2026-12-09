@@ -312,6 +312,12 @@ import java.util.Set;
  * in the stored text rather than a different pipeline, and the release half is untouched. The pact
  * parity check ({@link CiPactParity}, qits-2465) refuses the same way, joined below the consistency
  * sentence when both refuse; a refusal of several lines is printed one line per {@code echo}.
+ *
+ * <p><b>A fold whose own {@code release.yml} is refused gets the same red QA run (qits-3658)</b>
+ * — a file that does not parse, names an archetype that is nowhere, or does not compose. There is
+ * no declaration to compose around, so {@link #refusal} composes the QA half alone: the same
+ * selection and checkout, one step that declares nothing, and the same refusal block first. It used
+ * to be no run at all, which left the request's CI pending with nothing to retry.
  */
 public final class CiReleaseComposer {
 
@@ -684,6 +690,43 @@ public final class CiReleaseComposer {
       String qaRefusal,
       boolean coverageGate) {
     return compose(repo, slots, archetype, packagedOutputChecks(), qaRefusal, coverageGate);
+  }
+
+  /** The refusal-only QA half's one step name: it declares nothing, it only refuses. */
+  static final String REFUSAL_NAME = "refused";
+
+  /**
+   * The QA half for a fold whose own {@code release.yml} qits-ci refuses as committed content
+   * (qits-3658): the selection and {@code checkout:} every QA half has, and one step whose first
+   * lines are {@link #compose(CiRepoRef, CiReleaseSlots, CiReleaseSlots, String)}'s refusal — so the
+   * request's QA run is red with {@code sentence} as its log, exactly as a qits-1400 refusal is. No
+   * archetype, no artifacts and no release half: there is no declaration to take them from.
+   *
+   * @param sentence why the file is refused — the sentence the composition attempt already wrote
+   */
+  public static String refusal(CiRepoRef repo, String sentence) {
+    if (sentence == null || sentence.isBlank()) {
+      throw new IllegalArgumentException("a refusal names its reason");
+    }
+    CiReleaseSlots declaresNothing =
+        new CiReleaseSlots(
+            CiReleaseSlotParser.CONFIG_PATH, "", null, null, List.of(), null, null);
+    Slot refused =
+        new Slot(
+            new CiPipeline(
+                List.of(
+                    new CiStepDecl(
+                        null,
+                        ":",
+                        CHANGELOG_ONLY_TIMEOUT_SECONDS,
+                        false,
+                        false,
+                        "",
+                        false,
+                        List.of(),
+                        REFUSAL_NAME))),
+            CiReleaseSlotParser.CONFIG_PATH);
+    return qaDocument(declaresNothing, null, selector(repo), refused, Map.of(), sentence, null);
   }
 
   /** The seam a test runs a stub generator through, composing no refusal. */

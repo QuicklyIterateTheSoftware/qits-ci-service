@@ -584,7 +584,9 @@ are still reachable states on a historical row. A repository that declared no pi
 discarded (opt-in: it must not accumulate a row per push), and a git host that could not be reached
 had it discarded too — **a read failure must not invent a gate**, and a red row is exactly an invented
 gate. Both were decided on the executing thread, after the row existed. A trigger file is read and parsed by
-`CiEventTriggerService` *before* any row exists now, so a missing or broken one is a WARN and no run,
+`CiEventTriggerService` *before* any row exists now, so a missing or broken one is a WARN and no run
+— except a broken `release.yml` on a release request's fold, which is a QA run that refuses the fold
+(red, so the request is REJECTED; qits-3658), since a request is owed a verdict and no run is none —
 and the one writer of `CONFIG_ERROR` is a run whose pipeline declares `docker: true`. The rule those cases stated is unchanged and still
 load-bearing one seam over: an unreadable candidate is skipped, never a run.
 
@@ -2101,9 +2103,11 @@ phase.
   and the owed-event sweep evaluates it again. The look for a repository's own archetype recipe is
   the same read of the same repository and has the same three answers: `UNREACHABLE` is owed,
   `ABSENT` means the packaged recipe answers. `ABSENT` and every failure of committed BYTES (unknown
-  archetype, unparseable slot file, uncomposable pair) are no run and ARE settled — a person's
-  declaration is final, and re-asking a git host cannot change it. `CiReleaseSlotTriggerTest` holds
-  the contrast from both sides.
+  archetype, unparseable slot file, uncomposable pair) ARE settled — a person's declaration is
+  final, and re-asking a git host cannot change it. For an `SCMRelease` that is no run; for a
+  release request's fold it is a QA run that refuses the fold with the composition's sentence
+  (`CiReleaseComposer.refusal`, qits-3658), because no run is no verdict and the request's CI hung
+  PENDING with nothing to retry. `CiReleaseSlotTriggerTest` holds the contrast from both sides.
 - **The extra read is gated on the two release event names.** `ReleaseRequestChanged` and
   `SCMRelease` and nothing else, so a `BuildSuccessful` costs precisely what it cost before this
   feature existed. `CiReleaseSlotTriggerTest` asserts the *absence* of the read for an ordinary event.
@@ -2134,7 +2138,8 @@ phase.
   <br>**Three answers** (`CiReleaseArchetypes.Status`). `FOUND`. `UNREADABLE` — the local read was
   `UNREACHABLE`: `ComposeOutcome.ARCHETYPE_UNREADABLE`, the event stays owed, `release-phase`
   answers 503, a retry falls back to its snapshot. `UNKNOWN` — the name is in neither place, or the
-  local copy does not parse: `ARCHETYPE_UNKNOWN`, no run and the event settled, `release-phase`
+  local copy does not parse: `ARCHETYPE_UNKNOWN`, the event settled (a refusing QA run on a release
+  request's fold, no run on a release), `release-phase`
   answers `declared: true`. **Neither local failure falls through to the packaged copy**: a broken
   shadow silently becoming the platform recipe is a pipeline its author replaced running green, and
   a blip must not decide which of two pipelines a commit gets.
