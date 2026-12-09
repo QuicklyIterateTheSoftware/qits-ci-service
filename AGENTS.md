@@ -1459,7 +1459,7 @@ to get right rather than the library's:
 
   **The fourth member is not a config default at all, and it is the one that failed quietly.**
   `service/…/bus/EventWireReflection` is a class with no code: a `@RegisterForReflection` naming
-  `BuildSuccessful`, `SoftwareRelease`, `EventEnvelope`, `EventFrame` and the
+  `BuildSuccessful`, `SoftwareRelease`, `SoftwareReleaseUnchanged`, `EventEnvelope`, `EventFrame` and the
   `CanonicalJson$QitsEventMixin`, plus a
   private constructor. Without it the deployed binary threw Jackson's `No serializer found for class
   … BuildSuccessful … you may need to configure reflection` on **every** green build — inside
@@ -2772,6 +2772,17 @@ failed pull fails the step under the wrapper's `set -eu`. The screenshot-baselin
 push` (after the prune) ride the same pin, so `QitsCliPinIT` asks the pinned binary for `artifacts
 baselines push|pull --include` too: it is red until the maintenance bump moves the pin to a CLI
 release that carries them, and no repository may create `.baselines/` before that bump is live.
+
+`V48__release_announcement_unchanged_announced.sql` (qits-3598) is V10's shape plus a partial
+index: `ci_release_announcement.unchanged_announced_at`, nullable, **no default and no backfill —
+and that is the backfill**. An UNCHANGED row is now announced as `SoftwareReleaseUnchanged` (its own
+signature in `ci-events`; never `SoftwareRelease`, whose consumers act on a new version existing),
+through `ReleaseAnnouncer.onArtifactUnchanged`, published first and marked after in the transaction
+that settles the row; a throw leaves it owed. `announced_at` keeps meaning "settled", which is why
+the marker is a second column. `ReleaseJoin.sweepUnchanged` runs after `sweepOwed` on the boot
+sweep's thread and announces every row with `decision = 'UNCHANGED'`, `unchanged_since` set and the
+marker null — each in its own locked, re-checked transaction, so one event per row and nothing
+again — which is every row settled before V48. A row with no `unchanged_since` is never owed.
 
 `V31__release_announcement_section.sql` is V10's shape once more (qits-666):
 `ci_release_announcement.section`, nullable, no default, no backfill, no constraint, no index.

@@ -964,6 +964,190 @@ public class ReleaseJoinTest extends CiTestSupport {
     assertEquals("always", read.publish(), "it never stated a publish policy");
   }
 
+  // --- the UNCHANGED decision is announced under its own name (qits-3598) -------------------------
+
+  /**
+   * An UNCHANGED decision is announced once as {@code SoftwareReleaseUnchanged} — carrying the
+   * release version, the artifact spelled as a {@code SoftwareRelease} would spell it, and the
+   * version it relies on — and never as a {@code SoftwareRelease}.
+   */
+  @Test
+  public void anUnchangedDecisionIsAnnouncedOnceUnderItsOwnName() throws Exception {
+    artifactPresence.answer(CiArtifactPresence.Probe.absent("404"));
+    artifactPresence.answerNewest(CiArtifactPresence.Probe.newest("2026.811.90000", "200"));
+
+    ifChangedRun();
+
+    assertEquals(
+        List.of("qits/qits-thing"), publishedNames(), "no SoftwareRelease for the unchanged entry");
+    CiReleaseAnnouncement row = rowFor(MAVEN_NAME);
+    assertEquals(1, unchangedFor(repoId).size(), "one announcement for one UNCHANGED row");
+    FakeReleaseAnnouncer.Unchanged announced = unchangedFor(repoId).get(0);
+    assertEquals(row.runId, announced.runId());
+    assertEquals(repoId, announced.repoId());
+    assertEquals(row.projectId, announced.projectId());
+    assertEquals(row.repoName, announced.repoName());
+    assertEquals(VERSION, announced.version(), "the release version that declared it unchanged");
+    assertEquals("maven", announced.packageType());
+    assertEquals(MAVEN_NAME, announced.packageName());
+    assertEquals("2026.811.90000", announced.unchangedSince());
+    assertEquals(row.finishedAt, announced.finishedAt());
+    assertEquals(row.triggerEventId, announced.triggerEventId());
+    assertNull(announced.releaseRequestQualifiedId(), "no release fact behind an SCMRelease run");
+    assertNotNull(row.unchangedAnnouncedAt, "marked, so nothing announces it again");
+
+    releaseArrives(repoId, repoId, VERSION);
+    join.sweepOwed();
+    join.sweepUnchanged();
+    assertEquals(1, unchangedFor(repoId).size(), "neither a re-drive nor a sweep repeats it");
+    assertEquals(List.of("qits/qits-thing"), publishedNames());
+  }
+
+  /** The request's logical id rides along, read off the release fact as a live drive reads it. */
+  @Test
+  public void anUnchangedDecisionCarriesTheRequestsQualifiedId() {
+    artifactPresence.answer(CiArtifactPresence.Probe.absent("404"));
+    artifactPresence.answerNewest(CiArtifactPresence.Probe.newest("2026.811.90000", "200"));
+    QuarkusTransaction.requiringNew()
+        .run(() -> announcements.persist(owedIfChangedRow(MAVEN_NAME)));
+
+    join.onScmRelease(
+        repoId,
+        repoId,
+        VERSION,
+        UUID.randomUUID().toString(),
+        Instant.now(),
+        null,
+        null,
+        "releaser-rr-7",
+        null,
+        false);
+
+    assertEquals(List.of(), publishedNames());
+    assertEquals(1, unchangedFor(repoId).size());
+    assertEquals("releaser-rr-7", unchangedFor(repoId).get(0).releaseRequestQualifiedId());
+  }
+
+  /** A PUBLISHED decision — checked or believed — announces only its SoftwareRelease. */
+  @Test
+  public void aPublishedDecisionAnnouncesNoUnchanged() throws Exception {
+    artifactPresence.answer(CiArtifactPresence.Probe.present("200"));
+
+    ifChangedRun();
+
+    assertEquals(List.of(MAVEN_NAME, "qits/qits-thing"), publishedNames());
+    assertTrue(unchangedFor(repoId).isEmpty(), "a published row is no unchanged decision");
+    assertNull(rowFor(MAVEN_NAME).unchangedAnnouncedAt);
+    join.sweepUnchanged();
+    assertTrue(unchangedFor(repoId).isEmpty());
+  }
+
+  /** An announcer that throws leaves the row owed, and the sweep announces it exactly once. */
+  @Test
+  public void anUnchangedAnnouncementThatFailsIsLeftOwedAndSweptOnce() throws Exception {
+    artifactPresence.answer(CiArtifactPresence.Probe.absent("404"));
+    artifactPresence.answerNewest(CiArtifactPresence.Probe.newest("2026.811.90000", "200"));
+    releaseAnnouncer.failUnchanged(true);
+
+    ifChangedRun();
+
+    CiReleaseAnnouncement row = rowFor(MAVEN_NAME);
+    assertEquals(CiReleaseAnnouncement.DECISION_UNCHANGED, row.decision, "still decided");
+    assertNotNull(row.announcedAt, "still settled");
+    assertNull(row.unchangedAnnouncedAt, "but its announcement is owed");
+
+    releaseAnnouncer.failUnchanged(false);
+    join.sweepUnchanged();
+    join.sweepUnchanged();
+
+    assertEquals(1, unchangedFor(repoId).size());
+    assertNotNull(rowFor(MAVEN_NAME).unchangedAnnouncedAt);
+    assertEquals(List.of("qits/qits-thing"), publishedNames());
+  }
+
+  /**
+   * The backfill: rows settled before V48 read {@code unchanged_announced_at} null. The sweep
+   * announces each UNCHANGED one with an {@code unchanged_since} once, and nothing else — not the
+   * UNCHANGED row with no version, not a PUBLISHED row, never a {@code SoftwareRelease}, and nothing
+   * at all the second time.
+   */
+  @Test
+  public void theSweepBackfillsEachPreExistingUnchangedRowOnce() {
+    Instant settled = Instant.parse("2026-12-01T10:00:00Z");
+    CiReleaseAnnouncement unchanged = owedIfChangedRow("eu.wohlben.qits:backfilled");
+    unchanged.announcedAt = settled;
+    unchanged.decision = CiReleaseAnnouncement.DECISION_UNCHANGED;
+    unchanged.skipReason = CiReleaseAnnouncement.SKIPPED_UNCHANGED;
+    unchanged.unchangedSince = "2026.1126.230805";
+    CiReleaseAnnouncement noSince = owedIfChangedRow("eu.wohlben.qits:no-since");
+    noSince.announcedAt = settled;
+    noSince.decision = CiReleaseAnnouncement.DECISION_UNCHANGED;
+    noSince.skipReason = CiReleaseAnnouncement.SKIPPED_UNCHANGED;
+    CiReleaseAnnouncement published = owedIfChangedRow("eu.wohlben.qits:published");
+    published.announcedAt = settled;
+    published.decision = CiReleaseAnnouncement.DECISION_PUBLISHED;
+    QuarkusTransaction.requiringNew()
+        .run(
+            () -> {
+              announcements.persist(unchanged);
+              announcements.persist(noSince);
+              announcements.persist(published);
+              CiScmRelease release = new CiScmRelease();
+              release.id = UUID.randomUUID().toString();
+              release.repoId = repoId;
+              release.repoName = repoId;
+              release.version = VERSION;
+              release.eventId = UUID.randomUUID().toString();
+              release.occurredAt = settled;
+              release.seenAt = settled;
+              release.releaseRequestQualifiedId = "releaser-rr-2";
+              scmReleases.persist(release);
+            });
+
+    join.sweepUnchanged();
+
+    assertEquals(1, unchangedFor(repoId).size(), "one event for the one owed UNCHANGED row");
+    FakeReleaseAnnouncer.Unchanged announced = unchangedFor(repoId).get(0);
+    assertEquals("eu.wohlben.qits:backfilled", announced.packageName());
+    assertEquals("2026.1126.230805", announced.unchangedSince());
+    assertEquals(VERSION, announced.version());
+    assertEquals("run-settled-before-v48", announced.runId());
+    assertEquals("releaser-rr-2", announced.releaseRequestQualifiedId());
+    assertEquals(List.of(), publishedNames(), "a sweep of decisions never re-announces a release");
+    assertNotNull(rowFor("eu.wohlben.qits:backfilled").unchangedAnnouncedAt);
+    assertNull(rowFor("eu.wohlben.qits:no-since").unchangedAnnouncedAt, "skipped, not announced");
+    assertNull(rowFor("eu.wohlben.qits:published").unchangedAnnouncedAt);
+
+    join.sweepUnchanged();
+    join.sweepOwed();
+
+    assertEquals(1, unchangedFor(repoId).size(), "and not again");
+    assertEquals(List.of(), publishedNames());
+  }
+
+  private List<FakeReleaseAnnouncer.Unchanged> unchangedFor(String repoId) {
+    return releaseAnnouncer.unchanged().stream()
+        .filter(announced -> repoId.equals(announced.repoId()))
+        .toList();
+  }
+
+  /** An owed {@code if-changed} maven row of this test's repository, as a run before it left it. */
+  private CiReleaseAnnouncement owedIfChangedRow(String packageName) {
+    CiReleaseAnnouncement row = new CiReleaseAnnouncement();
+    row.id = UUID.randomUUID().toString();
+    row.runId = "run-settled-before-v48";
+    row.repoId = repoId;
+    row.repoName = repoId;
+    row.version = VERSION;
+    row.packageType = "maven";
+    row.packageName = packageName;
+    row.artifactIndex = 0;
+    row.finishedAt = Instant.parse("2026-12-01T09:59:00Z");
+    row.createdAt = Instant.now();
+    row.publish = CiArtifact.Publish.IF_CHANGED.declared();
+    return row;
+  }
+
   private void tagRunWithInstalledTrigger() throws Exception {
     String eventId = UUID.randomUUID().toString();
     engine.evaluate(

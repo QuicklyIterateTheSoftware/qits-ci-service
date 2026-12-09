@@ -31,14 +31,72 @@ public class FakeReleaseAnnouncer implements ReleaseAnnouncer {
       Boolean deployHold,
       String releaseRequestQualifiedId) {}
 
+  /** One {@link #onArtifactUnchanged} call (qits-3598). */
+  public record Unchanged(
+      String runId,
+      String repoId,
+      String projectId,
+      String repoName,
+      String version,
+      String packageType,
+      String packageName,
+      String unchangedSince,
+      Instant finishedAt,
+      String triggerEventId,
+      String releaseRequestQualifiedId) {}
+
   private final List<Published> published = Collections.synchronizedList(new ArrayList<>());
+  private final List<Unchanged> unchanged = Collections.synchronizedList(new ArrayList<>());
+  private volatile boolean failUnchanged;
 
   public List<Published> published() {
     return List.copyOf(published);
   }
 
+  public List<Unchanged> unchanged() {
+    return List.copyOf(unchanged);
+  }
+
+  /** Makes every {@link #onArtifactUnchanged} throw (after recording nothing) until reset. */
+  public void failUnchanged(boolean fail) {
+    failUnchanged = fail;
+  }
+
   public void reset() {
     published.clear();
+    unchanged.clear();
+    failUnchanged = false;
+  }
+
+  @Override
+  public void onArtifactUnchanged(
+      String runId,
+      String repoId,
+      String projectId,
+      String repoName,
+      String version,
+      String packageType,
+      String packageName,
+      String unchangedSince,
+      Instant finishedAt,
+      String triggerEventId,
+      String releaseRequestQualifiedId) {
+    if (failUnchanged) {
+      throw new IllegalStateException("scripted failure");
+    }
+    unchanged.add(
+        new Unchanged(
+            runId,
+            repoId,
+            projectId,
+            repoName,
+            version,
+            packageType,
+            packageName,
+            unchangedSince,
+            finishedAt,
+            triggerEventId,
+            releaseRequestQualifiedId));
   }
 
   @Override

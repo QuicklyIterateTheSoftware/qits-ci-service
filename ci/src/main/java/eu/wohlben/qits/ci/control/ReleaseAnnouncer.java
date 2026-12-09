@@ -101,4 +101,31 @@ public interface ReleaseAnnouncer {
       String section,
       Boolean deployHold,
       String releaseRequestQualifiedId);
+
+  /**
+   * A release settled an {@code if-changed} artifact <b>UNCHANGED</b>: nothing was uploaded at
+   * {@code version}, and the release relies on {@code unchangedSince} instead (qits-3598). Announced
+   * as {@code SoftwareReleaseUnchanged}, a signature of its own — never as a {@code
+   * SoftwareRelease}, whose every consumer acts on a new version existing.
+   *
+   * <p>Called by {@link ReleaseJoin} once per UNCHANGED row: when the join settles the row, and by
+   * the join's boot sweep for a row whose announcement is still owed (settled before this method
+   * existed, or a throw here). A throw leaves the row owed. The parameters mean what {@link
+   * #onArtifactPublished}'s do.
+   *
+   * <p>A default no-op so that an implementation that has no use for the decision need not spell
+   * one; the sole production implementation overrides it.
+   */
+  default void onArtifactUnchanged(
+      String runId,
+      String repoId,
+      String projectId,
+      String repoName,
+      String version,
+      String packageType,
+      String packageName,
+      String unchangedSince,
+      Instant finishedAt,
+      String triggerEventId,
+      String releaseRequestQualifiedId) {}
 }

@@ -5,6 +5,7 @@ import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.LockModeType;
 import java.util.List;
+import java.util.Optional;
 
 /** Panache DAO for {@link CiReleaseAnnouncement} (keyed by its String UUID row id). */
 @ApplicationScoped
@@ -70,6 +71,42 @@ public class CiReleaseAnnouncementRepository
             + " order by createdAt desc, runId, artifactIndex, id",
         repo,
         version);
+  }
+
+  private static final String UNCHANGED_OWED =
+      "decision = '"
+          + CiReleaseAnnouncement.DECISION_UNCHANGED
+          + "' and unchangedSince is not null and unchangedAnnouncedAt is null";
+
+  /** {@link #UNCHANGED_OWED} over the alias {@code a}. */
+  private static final String UNCHANGED_OWED_A =
+      "a.decision = '"
+          + CiReleaseAnnouncement.DECISION_UNCHANGED
+          + "' and a.unchangedSince is not null and a.unchangedAnnouncedAt is null";
+
+  /**
+   * The ids of every UNCHANGED row whose {@code SoftwareReleaseUnchanged} is still owed (qits-3598),
+   * oldest first: settled before the event existed, or left owed by a throw. A row with no {@code
+   * unchanged_since} is never owed. V48's partial index serves this read.
+   */
+  public List<String> unchangedOwedIds() {
+    return getEntityManager()
+        .createQuery(
+            "select a.id from CiReleaseAnnouncement a where "
+                + UNCHANGED_OWED_A
+                + " order by a.createdAt, a.id",
+            String.class)
+        .getResultList();
+  }
+
+  /**
+   * One owed UNCHANGED row by id, locked — empty when it is no longer owed (another drive announced
+   * it in between), so a row is announced by whoever holds the lock and by nobody after.
+   */
+  public Optional<CiReleaseAnnouncement> lockUnchangedOwed(String id) {
+    return find("id = ?1 and " + UNCHANGED_OWED, id)
+        .withLock(LockModeType.PESSIMISTIC_WRITE)
+        .firstResultOptional();
   }
 
   /** What one run owes or has already announced — the read a test and an operator make. */

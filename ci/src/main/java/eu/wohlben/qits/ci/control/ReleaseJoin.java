@@ -165,6 +165,19 @@ import org.jboss.logging.Logger;
  * #releasedArtifacts} is the read, for {@code GET
  * /ci/api/repositories/{repoId}/releases/{version}/artifacts}.
  *
+ * <h2>The UNCHANGED decision is announced too, under its own name (qits-3598)</h2>
+ *
+ * <p>An {@code UNCHANGED} row states that this release relies on {@code unchanged_since} for that
+ * artifact, and qits-artifacts has to know it: a decommission purge of the version's original
+ * publisher otherwise deletes a version a live repository still declares current. So the row is
+ * announced as {@code SoftwareReleaseUnchanged} ({@link ReleaseAnnouncer#onArtifactUnchanged}) —
+ * <b>never</b> as {@code SoftwareRelease}, whose every consumer acts on a new version existing. It
+ * keeps its own marker, {@code unchanged_announced_at} (V48), because {@code announced_at} already
+ * means "settled": published first and marked after, in the transaction that settles the row, and a
+ * throw leaves it owed. {@link #sweepUnchanged} announces every owed row once at boot — which is
+ * also the backfill, since every row settled before V48 reads null there. A row with no {@code
+ * unchanged_since} is never owed.
+ *
  * <h2>What this class is NOT, and the deploy that looks like it is</h2>
  *
  * <p><b>Nothing here can announce before the run that published.</b> An owed row is written by a
@@ -606,6 +619,7 @@ public class ReleaseJoin {
                             presenceKey(row), key -> newestOf(row.packageType, row.packageName));
                     if (since.verdict() == Verdict.PRESENT) {
                       unchanged(row, since, now);
+                      announceUnchanged(row, releaseRequestQualifiedId, now);
                     } else {
                       skip(row, since, now);
                     }
@@ -770,8 +784,9 @@ public class ReleaseJoin {
 
   /**
    * Settles an {@code if-changed} row the release step did not upload because its content equals
-   * the newest published version's: recorded, logged at INFO, and not announced — there is no new
-   * version for any consumer to take.
+   * the newest published version's: recorded, logged at INFO, and not announced as a release —
+   * there is no new version for any consumer to take. The decision itself is announced by the
+   * caller, {@link #announceUnchanged}, under its own name (qits-3598).
    */
   private static void unchanged(CiReleaseAnnouncement row, Probe newest, Instant now) {
     LOG.infof(
@@ -788,6 +803,52 @@ public class ReleaseJoin {
     row.decision = CiReleaseAnnouncement.DECISION_UNCHANGED;
     row.unchangedSince = newest.version();
     row.announcedAt = now;
+  }
+
+  /**
+   * Announces one UNCHANGED row as {@code SoftwareReleaseUnchanged} through every {@link
+   * ReleaseAnnouncer} and marks it — published first, marked after, inside the caller's transaction,
+   * which holds the row locked. A throw from any announcer leaves the row unmarked, so {@link
+   * #sweepUnchanged} offers it again; a row with no {@code unchanged_since} is never announced.
+   *
+   * @return whether the row was marked announced
+   */
+  private boolean announceUnchanged(
+      CiReleaseAnnouncement row, String releaseRequestQualifiedId, Instant now) {
+    if (row.unchangedSince == null || row.unchangedAnnouncedAt != null) {
+      return false;
+    }
+    boolean failed = false;
+    for (ReleaseAnnouncer announcer : releaseAnnouncers) {
+      try {
+        announcer.onArtifactUnchanged(
+            row.runId,
+            row.repoId,
+            row.projectId,
+            row.repoName,
+            row.version,
+            row.packageType,
+            row.packageName,
+            row.unchangedSince,
+            row.finishedAt,
+            row.triggerEventId,
+            releaseRequestQualifiedId);
+      } catch (RuntimeException e) {
+        failed = true;
+        LOG.warnf(
+            e,
+            "Announcing %s %s unchanged since %s (run %s) failed — left owed for the next sweep",
+            row.packageType,
+            row.packageName,
+            row.unchangedSince,
+            row.runId);
+      }
+    }
+    if (failed) {
+      return false;
+    }
+    row.unchangedAnnouncedAt = now;
+    return true;
   }
 
   /** The policy a probed row declares, as a file spells it, for a log line. */
@@ -907,7 +968,13 @@ public class ReleaseJoin {
     if (LaunchMode.current() == LaunchMode.TEST) {
       return;
     }
-    Thread sweeper = new Thread(this::sweepOwed, "ci-release-join-sweep");
+    Thread sweeper =
+        new Thread(
+            () -> {
+              sweepOwed();
+              sweepUnchanged();
+            },
+            "ci-release-join-sweep");
     sweeper.setDaemon(true);
     sweeper.start();
   }
@@ -948,5 +1015,61 @@ public class ReleaseJoin {
           "Release join swept at startup: %d of %d owed release(s) had an %s and were announced",
           announced, keys.size(), RELEASE_EVENT_NAME);
     }
+  }
+
+  /**
+   * Announces every UNCHANGED row whose {@code SoftwareReleaseUnchanged} is still owed (qits-3598) —
+   * the backfill of every row settled before V48, and the retry of one an announcer threw on.
+   * Package-private for the reason {@link #sweepOwed} is.
+   *
+   * <p><b>One event per row, and never anything else.</b> Each row is taken in a transaction of its
+   * own, locked and re-checked as still owed, announced through {@link
+   * ReleaseAnnouncer#onArtifactUnchanged} only, and marked — so a second sweep, or a live drive
+   * racing this one, finds nothing left to announce, and no {@code SoftwareRelease} can come out of
+   * here. One row's failure costs that row and not the rest. The request's logical id is read off the
+   * release fact, as a live drive reads it.
+   *
+   * @return how many rows were announced
+   */
+  int sweepUnchanged() {
+    List<String> ids;
+    try {
+      ids = QuarkusTransaction.requiringNew().call(announcements::unchangedOwedIds);
+    } catch (RuntimeException e) {
+      LOG.warnf(e, "Could not read the owed unchanged-release announcements at startup");
+      return 0;
+    }
+    int announced = 0;
+    for (String id : ids) {
+      try {
+        boolean marked =
+            QuarkusTransaction.requiringNew()
+                .call(
+                    () ->
+                        announcements
+                            .lockUnchangedOwed(id)
+                            .map(
+                                row ->
+                                    announceUnchanged(
+                                        row,
+                                        releases
+                                            .releaseRequestQualifiedIdOf(
+                                                row.repoId, row.repoName, row.version)
+                                            .orElse(null),
+                                        Instant.now()))
+                            .orElse(false));
+        if (marked) {
+          announced++;
+        }
+      } catch (RuntimeException e) {
+        LOG.warnf(e, "Could not announce the unchanged release decision %s", id);
+      }
+    }
+    if (!ids.isEmpty()) {
+      LOG.infof(
+          "Release join swept at startup: %d of %d owed unchanged-release decision(s) announced",
+          announced, ids.size());
+    }
+    return announced;
   }
 }

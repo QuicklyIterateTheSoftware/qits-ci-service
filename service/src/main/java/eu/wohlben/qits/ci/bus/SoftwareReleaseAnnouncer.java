@@ -2,6 +2,7 @@ package eu.wohlben.qits.ci.bus;
 
 import eu.wohlben.qits.ci.control.ReleaseAnnouncer;
 import eu.wohlben.qits.ci.events.SoftwareRelease;
+import eu.wohlben.qits.ci.events.SoftwareReleaseUnchanged;
 import eu.wohlben.qits.ci.projects.ProjectSlugs;
 import eu.wohlben.qits.eventstream.QitsEventBus;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -94,6 +95,40 @@ public class SoftwareReleaseAnnouncer implements ReleaseAnnouncer {
             section,
             runId,
             deployHold,
+            releaseRequestQualifiedId),
+        CausingEvent.parentOf(triggerEventId, runId));
+  }
+
+  /**
+   * The UNCHANGED decision, as {@code SoftwareReleaseUnchanged} (qits-3598) — the same coordinate
+   * spelling and the same parent as {@link #onArtifactPublished}, under a signature no {@code
+   * SoftwareRelease} consumer subscribes to.
+   */
+  @Override
+  public void onArtifactUnchanged(
+      String runId,
+      String repoId,
+      String projectId,
+      String repoName,
+      String version,
+      String packageType,
+      String packageName,
+      String unchangedSince,
+      Instant finishedAt,
+      String triggerEventId,
+      String releaseRequestQualifiedId) {
+    bus.publish(
+        new SoftwareReleaseUnchanged(
+            repoId,
+            projects.logicalId(projectId),
+            repoId,
+            repoName,
+            version,
+            packageType,
+            packageName,
+            unchangedSince,
+            finishedAt,
+            runId,
             releaseRequestQualifiedId),
         CausingEvent.parentOf(triggerEventId, runId));
   }
