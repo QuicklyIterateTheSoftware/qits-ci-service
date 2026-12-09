@@ -162,9 +162,18 @@ class ConsumerPactVerificationTest {
     }
   }
 
+  /**
+   * A repository name whose role is {@code service}, in any language: the language prefix is
+   * written onto the role with no hyphen ({@code qits-ci-service}, {@code qits-artifacts-goservice}).
+   * Matching the bare {@code -service} suffix read a Go service as a person (qits-3655: the deployed
+   * qits-artifacts-goservice pact's {@code getDaemonPin} was verified as {@code qits:admin}, 403).
+   */
+  private static final java.util.regex.Pattern SERVICE_ROLE =
+      java.util.regex.Pattern.compile(".*-[a-z]*service");
+
   /** The bearer a consumer's bearer-less interaction stands for, by what kind of consumer it is. */
   static String callerOf(String consumer) {
-    return consumer.endsWith("-service")
+    return SERVICE_ROLE.matcher(consumer).matches()
         ? ContractBearers.bearer(consumer, "qits:system")
         : ContractBearers.bearer("an-operator", "qits:admin");
   }
