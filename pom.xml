@@ -76,15 +76,15 @@
              Do NOT hand-edit it to chase a release you just made: a hand-written pin asserts a
              pairing nobody gated, and the next bump overwrites it regardless. -->
         <qits.ci-daemon-protocol.version>2026.1209.94339</qits.ci-daemon-protocol.version>
-        <qits.eventstream.version>2026.1209.91208</qits.eventstream.version>
-        <qits.auth-core.version>2026.1209.120236</qits.auth-core.version>
+        <qits.eventstream.version>2026.1209.172256</qits.eventstream.version>
+        <qits.auth-core.version>2026.1209.170101</qits.auth-core.version>
         <!-- qits-http-core's QitsHttpClients: every hand-rolled java.net.http client under
              service/…/{githost,projects,registry,idp}/ is wrapped through it, so the CLIENT span and
              X-Qits-Caller travel with an internal call the same way the REST client already carries
              them. Its own property, separate from qits.integrations-quarkus.version, because this
              reactor pins each library released out of that reactor independently (qits.auth-core.version
              beside it is the precedent). -->
-        <qits.http-core.version>2026.1209.120236</qits.http-core.version>
+        <qits.http-core.version>2026.1209.170101</qits.http-core.version>
         <!-- qits-telemetry-core (epic qits-428): the three OTLP/HTTP exporters as CDI beans whose
              header supplier carries the `qits` oidc client's current bearer, so spans, logs and
              metrics reach qits-observability at its edge host. Published by
@@ -96,7 +96,7 @@
              A first adoption, so no maintenance bump will move this line until the next one.
              Published by qits-integrations-quarkus, like qits-http-core/qits-telemetry-core above;
              it depends on qits-http-core at the SAME version, already pinned here. -->
-        <qits.trust-core.version>2026.1209.120236</qits.trust-core.version>
+        <qits.trust-core.version>2026.1209.170101</qits.trust-core.version>
         <!-- The platform's datasource resilience, released out of libs/qits-integrations-quarkus
              together with the two above, which is why the strings match: qits-db-core carries
              PatientPgDriver — the pool opens its connections through it, and a request is HELD
@@ -137,7 +137,7 @@
              qits-platform-maintenance moves it like any internal pin, on a maintenance/* branch, and
              THIS repository's own release request is what gates the move. Do not hand-edit it to
              chase a release. -->
-        <qits.platform-access-cli-binary.version>2026.1209.114656</qits.platform-access-cli-binary.version>
+        <qits.platform-access-cli-binary.version>2026.1209.152258</qits.platform-access-cli-binary.version>
         <!-- pact-jvm's JUnit 5 provider, for contracts/ConsumerPactVerificationTest: the version every
              provider on the estate verifies with, so a consumer's pact is read the same way. -->
         <pact.version>4.7.5</pact.version>
@@ -146,9 +146,9 @@
              built from (contracts/consumer/). Bumped like every internal pin. -->
         <qits.projects-golden-masters.version>2026.1208.165518</qits.projects-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1208.101250</qits.githost-golden-masters.version>
-        <qits.artifacts-golden-masters.version>2026.1207.63116</qits.artifacts-golden-masters.version>
+        <qits.artifacts-golden-masters.version>2026.1209.143529</qits.artifacts-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1209.123506</qits.idp-golden-masters.version>
-        <qits.system-golden-masters.version>2026.1209.115142</qits.system-golden-masters.version>
+        <qits.system-golden-masters.version>2026.1209.141027</qits.system-golden-masters.version>
         <!-- The shared consumer-pact helper (golden-master reader, row builder, pact file) the rows
              above are written with. Released out of the qits-integrations-quarkus reactor. -->
         <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>
@@ -165,6 +165,7 @@
         <!-- qits-workspaces-goservice's consumer pact (qits-3348): the run read a declared wait on a
              run makes (getRun). Later pins are maintenance bumps. -->
         <qits.workspaces-goservice-pacts-qits-ci-service.version>2026.1208.92749</qits.workspaces-goservice-pacts-qits-ci-service.version>
+        <qits.artifacts-goservice-pacts-qits-ci-service.version>2026.1209.174224</qits.artifacts-goservice-pacts-qits-ci-service.version>
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -219,7 +220,7 @@
         <!-- qits-ingress-core (qits-3260): TLS on 443 from the deployer's certificate, and the gate
              that takes over the private edge's credential checks. Off until the deployer hands
              over the certificate (tls: wildcard), decided at run time. -->
-        <qits.ingress-core.version>2026.1209.120236</qits.ingress-core.version>
+        <qits.ingress-core.version>2026.1209.170101</qits.ingress-core.version>
     </properties>
 
     <dependencyManagement>
