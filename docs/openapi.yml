@@ -611,6 +611,13 @@ components:
           enum:
           - RELEASE_REQUEST
           - RELEASE
+        onlyIfMissing:
+          type: boolean
+          description: "Only start a publish run that is missing (qits-3655): with\
+            \ phase RELEASE and no publish run, the release's recorded SCMRelease\
+            \ is replayed as without it; any existing publish run, whatever its status,\
+            \ is a 409 and nothing is retried. RELEASE only — with RELEASE_REQUEST\
+            \ it is a 400. Absent or false is the ordinary rerun"
     RetryRunResponse:
       type: object
       properties:
@@ -1073,7 +1080,8 @@ paths:
                 $ref: "#/components/schemas/RetryRunResponse"
         "400":
           description: "The repository id, the release request id or the phase is\
-            \ missing or invalid"
+            \ missing or invalid, or onlyIfMissing was set with a phase other than\
+            \ RELEASE"
         "403":
           description: "The token covers this repository for nobody — no project claim\
             \ and no platform-wide role, or a project claim this instance cannot place\
@@ -1085,7 +1093,8 @@ paths:
             \ or it succeeded — a succeeded phase has nothing to ask again. A RELEASE\
             \ phase with no run is first asked for from the release's own SCMRelease,\
             \ and is refused only when qits-ci recorded no release for the request\
-            \ or the release declares no publish pipeline"
+            \ or the release declares no publish pipeline. With onlyIfMissing, any\
+            \ existing publish run is a 409, whatever its status"
         "503":
           description: "A RELEASE phase with no run could not be started, because\
             \ what the release declares could not be read, or a step image's digest\
@@ -1546,4 +1555,4 @@ paths:
         - qits:ci-run
 info:
   title: qits-ci API
-  version: 2026.1207.200921
+  version: 2026.1209.142948

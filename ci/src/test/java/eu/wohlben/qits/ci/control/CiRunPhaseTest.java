@@ -12,6 +12,7 @@ import eu.wohlben.qits.ci.entity.CiRun;
 import eu.wohlben.qits.ci.entity.CiRunPhase;
 import eu.wohlben.qits.ci.entity.CiRunStatus;
 import eu.wohlben.qits.ci.entity.CiScmRelease;
+import eu.wohlben.qits.ci.error.BadRequestException;
 import eu.wohlben.qits.ci.error.ConflictException;
 import eu.wohlben.qits.ci.error.NotFoundException;
 import eu.wohlben.qits.ci.error.UnavailableException;
@@ -495,6 +496,124 @@ public class CiRunPhaseTest extends CiTestSupport {
     recordRelease("qits-phase-target");
 
     assertTrue(publishReplay.replay("phase-elsewhere", REQUEST_ID).isEmpty());
+  }
+
+  // --- onlyIfMissing: an automatic caller's rerun (qits-3655) ------------------------------------
+
+  @Test
+  public void onlyIfMissingStartsAPublishPhaseThatNeverRanFromTheRecordedRelease() throws Exception {
+    deliver(releaseRequest(REQUEST_ID, MERGED));
+    String eventId = recordRelease("qits-phase-target");
+
+    CiRun started =
+        runService.retryReleaseRequestPhase(repoId, REQUEST_ID, CiRunPhase.RELEASE, true);
+    suiteRunner.awaitIdle();
+    forgetLoadedEntities();
+
+    CiRun publish = runService.requireRun(started.id);
+    assertEquals(CiRunPhase.RELEASE, publish.phase);
+    assertEquals(REQUEST_ID, publish.releaseRequestId);
+    assertEquals(eventId, publish.triggerEventId, "the release's own event, not a fresh one");
+    assertNull(publish.retryOfRunId, "a missing run is started, nothing is retried");
+  }
+
+  @Test
+  public void onlyIfMissingRefusesAFailedPublishRunAndRetriesNothing() throws Exception {
+    // The sweep's case: a red publish run is a person's decision to re-fire, never a machine's.
+    fakeRunner.script(0, new CiStepRunner.StepResult(1, false, CiStepRunner.StepOutcome.OK, "boom"));
+    deliver(release(REQUEST_ID, VERSION, RELEASED));
+    CiRun failed = runService.runsFor(repoId).get(0);
+    assertEquals(CiRunPhase.RELEASE, failed.phase);
+    assertEquals(CiRunStatus.FAILED, failed.status);
+
+    String message =
+        assertThrows(
+                ConflictException.class,
+                () ->
+                    runService.retryReleaseRequestPhase(
+                        repoId, REQUEST_ID, CiRunPhase.RELEASE, true))
+            .getMessage();
+    suiteRunner.awaitIdle();
+    forgetLoadedEntities();
+
+    assertTrue(message.contains("already has a publish run " + failed.id + " (FAILED)"), message);
+    assertTrue(message.contains("onlyIfMissing"), message);
+    assertEquals(1, runService.runsFor(repoId).size(), "no retry was created");
+  }
+
+  @Test
+  public void onlyIfMissingRefusesASucceededOrRunningPublishRun() throws Exception {
+    deliver(release(REQUEST_ID, VERSION, RELEASED));
+    CiRun publish = runService.runsFor(repoId).get(0);
+    assertEquals(CiRunStatus.SUCCESS, publish.status);
+
+    String succeeded =
+        assertThrows(
+                ConflictException.class,
+                () ->
+                    runService.retryReleaseRequestPhase(
+                        repoId, REQUEST_ID, CiRunPhase.RELEASE, true))
+            .getMessage();
+    assertTrue(succeeded.contains(publish.id + " (SUCCESS)"), succeeded);
+
+    QuarkusTransaction.requiringNew()
+        .run(() -> runs.findById(publish.id).status = CiRunStatus.RUNNING);
+    forgetLoadedEntities();
+    String running =
+        assertThrows(
+                ConflictException.class,
+                () ->
+                    runService.retryReleaseRequestPhase(
+                        repoId, REQUEST_ID, CiRunPhase.RELEASE, true))
+            .getMessage();
+    assertTrue(running.contains(publish.id + " (RUNNING)"), running);
+    assertEquals(1, runService.runsFor(repoId).size());
+  }
+
+  @Test
+  public void onlyIfMissingWithNoRunAndNoRecordedReleaseIsTheOrdinaryConflict() throws Exception {
+    deliver(releaseRequest(REQUEST_ID, MERGED));
+
+    ConflictException refused =
+        assertThrows(
+            ConflictException.class,
+            () ->
+                runService.retryReleaseRequestPhase(repoId, REQUEST_ID, CiRunPhase.RELEASE, true));
+
+    assertTrue(refused.getMessage().contains("has no RELEASE run"), refused.getMessage());
+  }
+
+  @Test
+  public void onlyIfMissingIsABadRequestForTheQaPhase() throws Exception {
+    fakeRunner.script(0, new CiStepRunner.StepResult(1, false, CiStepRunner.StepOutcome.OK, "boom"));
+    deliver(releaseRequest(REQUEST_ID, MERGED));
+
+    BadRequestException refused =
+        assertThrows(
+            BadRequestException.class,
+            () ->
+                runService.retryReleaseRequestPhase(
+                    repoId, REQUEST_ID, CiRunPhase.RELEASE_REQUEST, true));
+
+    assertTrue(refused.getMessage().contains("RELEASE phase only"), refused.getMessage());
+    assertEquals(1, runService.runsFor(repoId).size(), "the failed QA run was not re-fired");
+  }
+
+  @Test
+  public void withoutOnlyIfMissingAFailedPublishRunIsStillRetried() throws Exception {
+    fakeRunner.script(0, new CiStepRunner.StepResult(1, false, CiStepRunner.StepOutcome.OK, "boom"));
+    deliver(release(REQUEST_ID, VERSION, RELEASED));
+    CiRun failed = runService.runsFor(repoId).get(0);
+    assertEquals(CiRunStatus.FAILED, failed.status);
+
+    CiRun refired =
+        runService.retryReleaseRequestPhase(repoId, REQUEST_ID, CiRunPhase.RELEASE, false);
+    suiteRunner.awaitIdle();
+    forgetLoadedEntities();
+
+    assertNotEquals(failed.id, refired.id);
+    assertEquals(failed.id, runService.requireRun(refired.id).retryOfRunId);
+    assertEquals(CiRunPhase.RELEASE, runService.requireRun(refired.id).phase);
   }
 
   /** The fact {@code ScmReleaseListener} writes when the SCMRelease arrives; its event id. */
