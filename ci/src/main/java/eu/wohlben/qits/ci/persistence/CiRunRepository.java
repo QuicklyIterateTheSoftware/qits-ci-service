@@ -147,6 +147,28 @@ public class CiRunRepository implements PanacheRepositoryBase<CiRun, String> {
   }
 
   /**
+   * The release archetype of the newest run of a repository that was composed from one, or empty
+   * when none was — the {@code archetypeName} of the same summary (qits-3653).
+   *
+   * <p>Not {@link #newestFor}'s {@code archetypeName}: a release request's automation runs (golden
+   * recordings, screenshot baselines) are composed from a platform pipeline and carry none, and they
+   * are often a repository's newest run. One column, not the row: the runs passed over on the way
+   * hold their whole trigger snapshot.
+   */
+  public Optional<String> newestArchetypeFor(String repoId) {
+    return getEntityManager()
+        .createQuery(
+            "select r.archetypeName from CiRun r where r.repoId = ?1 and r.purpose = ?2"
+                + " and r.archetypeName is not null order by r.createdAt desc, r.id desc",
+            String.class)
+        .setParameter(1, repoId)
+        .setParameter(2, CiRunPurpose.BUILD)
+        .setMaxResults(1)
+        .getResultStream()
+        .findFirst();
+  }
+
+  /**
    * The newest run recorded for a repository on one branch, or empty when it has none — the {@code
    * lastMainRun} half of the same summary.
    *

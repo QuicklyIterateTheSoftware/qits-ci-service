@@ -106,13 +106,19 @@ public class CiRepositoryController {
    * the run listing does: it is small, it is the type every client already binds, and a second
    * "run summary" type would drift from it. What it does not carry is {@code steps} and {@code live},
    * because the mapper's list shape omits them — exactly as {@code GET /ci/api/runs} does.
+   *
+   * <p>{@code archetypeName} is the release archetype of the repository's newest run that was
+   * composed from one (qits-3653): the pipeline its {@code release.yml} names, such as {@code
+   * java-service} or {@code app}. Not {@code lastRun.archetypeName}, because a release request's
+   * automation runs carry none and are often the newest. Null when no run of the repository was.
    */
   public record RepositorySummaryDto(
       String repositoryId,
       String projectId,
       String repoName,
       CiRunDto lastRun,
-      CiRunDto lastMainRun) {}
+      CiRunDto lastMainRun,
+      String archetypeName) {}
 
   public record ListRepositorySummariesResponse(List<RepositorySummaryDto> repositories) {}
 
@@ -154,7 +160,8 @@ public class CiRepositoryController {
                         mapper.toDto(summary.lastRun()),
                         summary.lastMainRun() == null
                             ? null
-                            : mapper.toDto(summary.lastMainRun())))
+                            : mapper.toDto(summary.lastMainRun()),
+                        summary.archetypeName()))
             .toList());
   }
 

@@ -816,6 +816,13 @@ public class ProviderStates {
             "contract-service", "main", 16, CiRunStatus.RUNNING);
     running.finishedAt = null;
     seeded.add(running);
+    // The pipelines the repositories' release.yml name (qits-3653): the summary's archetypeName is
+    // the newest composed run's. repository3's newest run, on a branch, names none.
+    seeded.get(0).archetypeName = "java-service";
+    seeded.get(1).archetypeName = "java-service";
+    seeded.get(2).archetypeName = "daemon";
+    seeded.get(3).archetypeName = "spa-frontend";
+    seeded.get(5).archetypeName = "java-service";
     persist(seeded, List.of());
     return setup(params);
   }
