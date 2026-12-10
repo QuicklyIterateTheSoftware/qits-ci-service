@@ -76,7 +76,7 @@
              Do NOT hand-edit it to chase a release you just made: a hand-written pin asserts a
              pairing nobody gated, and the next bump overwrites it regardless. -->
         <qits.ci-daemon-protocol.version>2026.1210.185107</qits.ci-daemon-protocol.version>
-        <qits.eventstream.version>2026.1210.84450</qits.eventstream.version>
+        <qits.eventstream.version>2026.1210.200248</qits.eventstream.version>
         <qits.auth-core.version>2026.1210.75731</qits.auth-core.version>
         <!-- qits-http-core's QitsHttpClients: every hand-rolled java.net.http client under
              service/…/{githost,projects,registry,idp}/ is wrapped through it, so the CLIENT span and
@@ -145,7 +145,7 @@
              consumer pacts against qits-projects, qits-githost, qits-artifacts, qits-idp and qits-system are
              built from (contracts/consumer/). Bumped like every internal pin. -->
         <qits.projects-golden-masters.version>2026.1209.200940</qits.projects-golden-masters.version>
-        <qits.githost-golden-masters.version>2026.1209.223215</qits.githost-golden-masters.version>
+        <qits.githost-golden-masters.version>2026.1210.192612</qits.githost-golden-masters.version>
         <qits.artifacts-goservice-golden-masters.version>2026.1210.113845</qits.artifacts-goservice-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1209.123506</qits.idp-golden-masters.version>
         <qits.system-golden-masters.version>2026.1210.144740</qits.system-golden-masters.version>
