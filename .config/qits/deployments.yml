@@ -67,8 +67,8 @@ navigation-entries: services.details.CI:5, daemons.details.CI:5, libs.details.CI
 # Ticket qits-162, epic qits-540 contract C3.
 resources: postgresql:db, postgresql:eventstream:qits_ci_eventstream, idp:client
 
-# PRIVATE (qits-1980, task qits-2132): served by qits-edge-private only, reached through the WireGuard
-# tunnel or the qits-private overlay; the public edge answers 404 for ci. It moves in the
+# PRIVATE (qits-1980, task qits-2132): on qits-private only, reached directly at its own address
+# through the WireGuard gateway or the overlay. It moves in the
 # release-path window with maintenance, projects, ci, workspaces and deployments (owner ruling
 # 2026-11-13, qits-2174), because they call each other; projects, the orchestrator and the public apps' UIs call it.
 # Its databases live on the private Postgres, qits-oci-postgresql-private: a private exposure
@@ -87,8 +87,7 @@ api-docs: /ci/q/swagger-ui
 
 # Direct ingress, release A (qits-3260): the deployer hands the service the platform certificate
 # (QITS_TLS_CERT_FILE, QITS_TLS_KEY_FILE, QITS_SERVED_HOSTS), and qits-ingress-core turns on TLS on
-# 443 and the gate on 8080 and 443. The edge still owns the name and proxies to 8080 with a bearer,
-# which the gate accepts. The cutover is a later release with `ingress: direct`. A swarm secret
+# 443 and the gate on 8080 and 443. Callers reach 443 directly (`ingress: direct`, below). A swarm secret
 # never changes in a running task, so a renewed certificate takes a restart. Revert: delete these
 # two lines, or set QITS_INGRESS_TLS_ENABLED=false with `qits deployments settings set`.
 tls: wildcard
