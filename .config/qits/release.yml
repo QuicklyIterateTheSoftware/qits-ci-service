@@ -30,7 +30,7 @@ contracts:
     qits-events-service: { packages: [maven] }
     qits-projects-service: { packages: [maven] }
     qits-githost-goservice: { packages: [maven] }
-    qits-artifacts-service: { packages: [maven] }
+    qits-artifacts-goservice: { packages: [maven] }
     qits-idp-service: { packages: [maven] }
     qits-system-service: { packages: [maven] }
 userflows: qits-ci
@@ -62,21 +62,44 @@ release:
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
       ref="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/$image:$QITS_VERSION"
       echo "releasing $ref"
+      # THE PREVIOUS RELEASE'S LAYERS (qits-3560). The builder has no local cache, so every step got
+      # a new layer digest even where nothing changed, and the registry stored the image again.
+      # `--export-cache type=inline` writes the cache into the pushed image; `import_cache` prints
+      # the `--import-cache` of the newest calver tag, the previous release (the GC always keeps it).
+      # The run's bearer reads the tag list. Any failure only means a full build, never a failed one.
+      import_cache() {
+        # The header goes in on stdin (`-H @-`), so the token is on no command line.
+        _tag=$(printf 'Authorization: Bearer %s\n' "${QITS_TOKEN:-}" |
+          curl -fsS --max-time 30 -H @- \
+            "https://registry.qits.$qits_domain/v2/$QITS_IMAGE_REPOSITORY/$1/tags/list" |
+          jq -r '.tags[]?' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' |
+          sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1) || _tag=''
+        if [ -n "$_tag" ]; then
+          echo "layer cache: reusing $1:$_tag" >&2
+          echo "--import-cache type=registry,ref=registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/$1:$_tag"
+        else
+          echo "layer cache: no earlier release of $1 found, building without it" >&2
+        fi
+      }
+      cache=$(import_cache "$image")
 
+      # shellcheck disable=SC2086 # $cache is zero or two words on purpose
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+        $cache --export-cache type=inline \
         --output "type=image,name=$ref,push=true"
 
+      # shellcheck disable=SC2086
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
         --opt target=sbom \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
-        --output type=local,dest=.sbom
+        $cache --output type=local,dest=.sbom
 
       # THE API SURFACE. `-C docs openapi.yml` so the document is the bundle's root. Submitted here
       # rather than left to the postlude: the postlude submits SBOMs for artifacts that declare a

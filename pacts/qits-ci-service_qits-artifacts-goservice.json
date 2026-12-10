@@ -7,7 +7,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "headDaemon"
           },
           "qits-trigger": {
@@ -50,7 +50,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "headDaemon"
           },
           "qits-trigger": {
@@ -111,7 +111,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "headImageManifest"
           },
           "qits-trigger": {
@@ -171,7 +171,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "getMavenFile"
           },
           "qits-trigger": {
@@ -216,7 +216,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "getMavenFile"
           },
           "qits-trigger": {
@@ -261,7 +261,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "getNewestContentHash"
           },
           "qits-trigger": {
@@ -339,7 +339,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "getNpmPackument"
           },
           "qits-trigger": {
@@ -488,7 +488,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "getNpmPackument"
           },
           "qits-trigger": {
@@ -533,7 +533,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "listGoModuleVersions"
           },
           "qits-trigger": {
@@ -579,6 +579,6 @@
     "plugins": []
   },
   "provider": {
-    "name": "qits-artifacts-service"
+    "name": "qits-artifacts-goservice"
   }
 }

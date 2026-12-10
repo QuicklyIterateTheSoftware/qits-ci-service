@@ -278,8 +278,8 @@
         <dependency>
             <!-- qits-artifacts' recorded answers, read by contracts/consumer/ through qits-pact-consumer. -->
             <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-artifacts-golden-masters</artifactId>
-            <version>${qits.artifacts-golden-masters.version}</version>
+            <artifactId>qits-artifacts-goservice-golden-masters</artifactId>
+            <version>${qits.artifacts-goservice-golden-masters.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -310,12 +310,6 @@
             <groupId>eu.wohlben.qits</groupId>
             <artifactId>qits-landing-app-pacts-qits-ci-service</artifactId>
             <version>${qits.landing-app-pacts-qits-ci-service.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-artifacts-service-pacts-qits-ci-service</artifactId>
-            <version>${qits.artifacts-service-pacts-qits-ci-service.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>

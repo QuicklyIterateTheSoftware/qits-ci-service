@@ -146,7 +146,7 @@
              built from (contracts/consumer/). Bumped like every internal pin. -->
         <qits.projects-golden-masters.version>2026.1209.200940</qits.projects-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1209.223215</qits.githost-golden-masters.version>
-        <qits.artifacts-golden-masters.version>2026.1210.125834</qits.artifacts-golden-masters.version>
+        <qits.artifacts-goservice-golden-masters.version>2026.1210.113845</qits.artifacts-goservice-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1209.123506</qits.idp-golden-masters.version>
         <qits.system-golden-masters.version>2026.1210.144740</qits.system-golden-masters.version>
         <!-- The shared consumer-pact helper (golden-master reader, row builder, pact file) the rows
@@ -156,7 +156,6 @@
              consumer publishes `pacts/<consumer>_qits-ci-service.json` as a jar, pinned here in test
              scope and bumped by qits-maintenance when the consumer releases a changed pact. -->
         <qits.landing-app-pacts-qits-ci-service.version>2026.1210.171115</qits.landing-app-pacts-qits-ci-service.version>
-        <qits.artifacts-service-pacts-qits-ci-service.version>2026.1018.153037</qits.artifacts-service-pacts-qits-ci-service.version>
         <qits.bootstrap-cli-pacts-qits-ci-service.version>2026.1023.225504</qits.bootstrap-cli-pacts-qits-ci-service.version>
         <qits.maintenance-service-pacts-qits-ci-service.version>2026.1113.54601</qits.maintenance-service-pacts-qits-ci-service.version>
         <qits.orchestrator-service-pacts-qits-ci-service.version>2026.1018.172917</qits.orchestrator-service-pacts-qits-ci-service.version>

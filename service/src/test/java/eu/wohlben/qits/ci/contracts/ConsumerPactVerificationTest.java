@@ -34,10 +34,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
  *
  * <p><b>Eight consumers pin a pact</b>. qits-workspaces-goservice since qits-3348 ({@code
  * eu.wohlben.qits:qits-workspaces-goservice-pacts-qits-ci-service}: the run a declared wait on a run
- * looks up), in place of the retired Java qits-workspaces-service (qits-3336). Seven since
- * qits-1149: qits-landing-app ({@code
- * eu.wohlben.qits:qits-landing-app-pacts-qits-ci-service}), qits-artifacts-service ({@code
- * eu.wohlben.qits:qits-artifacts-service-pacts-qits-ci-service}), qits-bootstrap-cli,
+ * looks up), in place of the retired Java qits-workspaces-service (qits-3336).
+ * qits-artifacts-goservice ({@code eu.wohlben.qits:qits-artifacts-goservice-pacts-qits-ci-service}),
+ * in place of the retired Java qits-artifacts-service (qits-3560). Six since qits-1149:
+ * qits-landing-app ({@code eu.wohlben.qits:qits-landing-app-pacts-qits-ci-service}),
+ * qits-bootstrap-cli,
  * qits-maintenance-service, qits-orchestrator-service, qits-platform-access-cli and
  * qits-projects-service (each {@code eu.wohlben.qits:<consumer>-pacts-qits-ci-service}), all
  * test-scoped in {@code service/pom.xml}. From qits-1284 the frontends pinned one too, each
