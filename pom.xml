@@ -75,7 +75,7 @@
              into a release request and gated by this repository's own CI like any other content.
              Do NOT hand-edit it to chase a release you just made: a hand-written pin asserts a
              pairing nobody gated, and the next bump overwrites it regardless. -->
-        <qits.ci-daemon-protocol.version>2026.1209.94339</qits.ci-daemon-protocol.version>
+        <qits.ci-daemon-protocol.version>2026.1210.185107</qits.ci-daemon-protocol.version>
         <qits.eventstream.version>2026.1210.84450</qits.eventstream.version>
         <qits.auth-core.version>2026.1210.75731</qits.auth-core.version>
         <!-- qits-http-core's QitsHttpClients: every hand-rolled java.net.http client under
@@ -165,6 +165,7 @@
              run makes (getRun). Later pins are maintenance bumps. -->
         <qits.workspaces-goservice-pacts-qits-ci-service.version>2026.1208.92749</qits.workspaces-goservice-pacts-qits-ci-service.version>
         <qits.artifacts-goservice-pacts-qits-ci-service.version>2026.1209.174224</qits.artifacts-goservice-pacts-qits-ci-service.version>
+        <qits.artifacts-service-pacts-qits-ci-service.version>2026.1018.153037</qits.artifacts-service-pacts-qits-ci-service.version>
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
