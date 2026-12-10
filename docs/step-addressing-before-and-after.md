@@ -4,7 +4,8 @@ This is the record of the CI-runners campaign (qits-438): what a step container 
 what it is told now. The INTERNAL step plane — a step on `qits-net`, dialled by each service's wire
 alias — was deleted by qits-ci `2026.930.181549` (epic qits-444, 2026-09-30). The EDGE plane — a step
 told the public origin of every service, reached through the platform edge — arrived with epic
-qits-441.
+qits-441. Since qits-3261 no edge exists: each origin is the service's own host, and that
+service's ingress gate checks the credential. The plane keeps its name.
 
 ## Before and after
 
@@ -23,24 +24,24 @@ qits-441.
 | network | `qits-net` | none named (runner's default bridge) |
 | extra hosts | `host.docker.internal:host-gateway` | none |
 | credential | `QITS_COMMISSIONED_CLIENT_ID`/`_SECRET`, `QITS_GIT_AUTH_*` (client-credentials dance at the internal idp) | `QITS_TOKEN`, `QITS_TOKEN_SUBJECT` — and nothing else |
-| daemon handshake | asserts `X-Qits-User`/`X-Qits-Roles: qits:system` | `Authorization: Bearer $QITS_TOKEN`; edge introspects; qits-ci sees `qits:ci-run` |
+| daemon handshake | asserts `X-Qits-User`/`X-Qits-Roles: qits:system` | `Authorization: Bearer $QITS_TOKEN`; qits-ci's ingress gate introspects; the route sees `qits:ci-run` |
 
 ```
-git   : credential helper → username=oauth2 password=$QITS_TOKEN        (edge: Basic oauth2:<token> → introspect)
+git   : credential helper → username=oauth2 password=$QITS_TOKEN        (gate: Basic oauth2:<token> → introspect)
 maven : <server><configuration><httpHeaders> Authorization: Bearer $QITS_TOKEN
 npm   : //registry.qits.$QITS_DOMAIN/:_authToken=$QITS_TOKEN  (and mirror.qits.$QITS_DOMAIN) — hosts derived from QITS_DOMAIN
-docker: config.json auths["registry.<env>.<domain>"].auth = base64("token:$QITS_TOKEN")   (edge realm: Basic any:<token>)
+docker: config.json auths["registry.<env>.<domain>"].auth = base64("token:$QITS_TOKEN")   (gate realm: Basic any:<token>)
 publish: QITS_PUBLISH_TOKEN_COMMAND prints $QITS_TOKEN; qits-publish sends it as Bearer
 ```
 
-Every one of those lands on the edge, which introspects once per 15 s and forwards a JWT. No hop from
-the step touches the idp.
+Every one of those lands on the service's own host, whose ingress gate introspects the token and
+hands the route a JWT. No hop from the step touches the idp itself.
 
 ## Where the live estate differs from the dossier's plan
 
 (a) The live estate's public names carry no environment label — `ci.qits.wohlben.eu`,
 `registry.qits.wohlben.eu`, `mirror.…`, `githost.…`, `idp.…`, not `ci.dev.…` — because the platform
-project itself carries no environment label in the edge's `<app>[.<env>].<project>.<domain>` grammar;
+project itself carries no environment label in the platform's `<app>[.<env>].<project>.<domain>` grammar;
 the `<env>` in the table above is only the grammar's slot, and `StepAddressPlane`/`RunnerAddresses`
 never fill it for this project.
 
@@ -91,10 +92,10 @@ naming anything else (`/tmp/qits-lockfile-origins.sh`, the file and up to five e
 ## What the bootstrap writes from one token
 
 ```
-git   : credential helper → username=oauth2 password=$QITS_TOKEN        (edge: Basic oauth2:<token> → introspect)
+git   : credential helper → username=oauth2 password=$QITS_TOKEN        (gate: Basic oauth2:<token> → introspect)
 maven : <server><configuration><httpHeaders> Authorization: Bearer $QITS_TOKEN
 npm   : //registry.qits.$QITS_DOMAIN/:_authToken=$QITS_TOKEN  (and mirror.qits.$QITS_DOMAIN) — hosts derived from QITS_DOMAIN
-docker: config.json auths["registry.<env>.<domain>"].auth = base64("token:$QITS_TOKEN")   (edge realm: Basic any:<token>)
+docker: config.json auths["registry.<env>.<domain>"].auth = base64("token:$QITS_TOKEN")   (gate realm: Basic any:<token>)
 publish: QITS_PUBLISH_TOKEN_COMMAND prints $QITS_TOKEN; qits-publish sends it as Bearer
 ```
 
@@ -106,12 +107,12 @@ No id/secret headers; the daemon's first frame names the launch.
 sequenceDiagram
     autonumber
     participant Step as step container
-    participant Edge as platform edge
+    participant Gate as qits-ci's ingress gate
     participant Ci as qits-ci
 
-    Step->>Edge: dial wss://ci.qits.<domain>/ci/daemon, Authorization: Bearer $QITS_TOKEN
-    Edge->>Edge: introspect the qits_tok_ once per 15 s
-    Edge-->>Ci: forward the upgrade as a JWT — sub: the token's subject, role: qits:ci-run
+    Step->>Gate: dial wss://ci.qits.<domain>/ci/daemon, Authorization: Bearer $QITS_TOKEN
+    Gate->>Gate: introspect the qits_tok_ at idp
+    Gate-->>Ci: hand on the upgrade as a JWT — sub: the token's subject, role: qits:ci-run
     Ci->>Ci: @RolesAllowed(qits:ci-run) — any other role or no identity is refused before onOpen
     Ci-->>Step: upgrade accepted, connection bound to no launch yet
     Step-->>Ci: Hello{daemonId}

@@ -63,10 +63,8 @@ anchored to them; the maven coordinates are `eu.wohlben.qits:qits-ci-domain` and
 
 This service has **a host of its own** — `ci.<env>.<domain>` — and it serves two things on it. The
 **client is at `/`**, and every **machine** route stays under **`/ci`**, its segment: the service
-name without the `qits-` prefix. The edge routes `/ci/*` *verbatim by prefix* on that host and on
-every other one, so the prefix is not decoration the edge strips: the service has to serve it, and
-there is no unprefixed form. Service-to-service calls on `qits-net` bypass the edge and address the
-same paths, and a browser page served here reads `/projects/api/…` same-origin for the same reason.
+name without the `qits-` prefix. The service serves `/ci/*` itself, so the prefix is part of every
+path: there is no unprefixed form. Service-to-service calls on `qits-net` address the same paths.
 
 Beneath the segment sits the kind of surface: `/ci/api/…` for the JSON API
 (`quarkus.rest.path`), `/ci/q/…` for what Quarkus itself serves —
@@ -110,7 +108,7 @@ rest of qits it reaches over a URL it is configured with:
 | in | `POST /ci/api/runs/{runId}/cancel` → 202, 404 on an unknown run, 409 on a run that has already finished | `qits:admin`, `qits:admin-agent`, `qits:desk-admin`, `qits:desk` and `qits:agent` (qits-536), never `qits:system`. A machine caller with a `project` claim is bound to the **run's own** repository's project and is 403 otherwise (a repository the catalogue cannot place included); `project=*`, a platform-wide role with no claim, and the operator's forwarded session cancel everywhere. The run is read first, so an unknown id is 404 before any 403 |
 | in | `POST /ci/api/runs/{runId}/retry` → 202 `{runId}`, 404, 409 on a run that has not finished — a new run of the **same** pipeline at the **same** commit | the cancel's roles and the cancel's project binding, arm for arm |
 | in | `POST /ci/api/runs/cancellations` — `{repoId, releaseRequestId}` → 202 `{runIds}`, every unfinished run that repository has for that release request | **the one write here a machine performs.** qits-projects calls it when a request is withdrawn; a machine caller needs this service's audience and `project=*`, an operator arrives on the edge's forwarded session and is judged by the roles alone |
-| in | `wss://ci.qits.<domain>/ci/daemon` — the socket each step container's daemon dials **out** to, through the platform edge | `@RolesAllowed(qits:ci-run)` at the **upgrade** — one credential, the run's `ci-run` token as the edge forwards it — then one admission. The daemon presents that token as `Authorization: Bearer $QITS_TOKEN`; the edge introspects it and forwards a JWT with the token's subject as `sub` and `qits:ci-run` as its role. That opens the upgrade with the connection bound to no launch; any other role, `qits:system` included, is refused 403 at the handshake (qits-516), and no identity at all 401. The daemon names its launch in its first frame (`Hello.daemonId`), and `CiDaemonRegistry.admitByToken` checks that launch is recorded against the subject the connection arrived as, closing 1008 `WRONG_RUN` (a launch that is not this token's run's) or `UNKNOWN_DAEMON` (no such launch, or a first frame that is not `Hello`) otherwise. A dial of the launch's own run while its previous connection still reads open is the daemon re-dialling past a drop the host did not see, and supersedes that connection, which is closed 1001 `SUPERSEDED` (qits-1728); a bound connection silent past `qits.ci.daemon.silence-limit-seconds` is closed 1001 `SILENT` and waits out the reconnect grace. There is no per-container secret and no `X-Qits-Ci-Daemon-Id`/`-Secret` header (deleted in qits-515). |
+| in | `wss://ci.qits.<domain>/ci/daemon` — the socket each step container's daemon dials **out** to, on this service's own host | `@RolesAllowed(qits:ci-run)` at the **upgrade** — one credential, the run's `ci-run` token as the ingress gate hands it on — then one admission. The daemon presents that token as `Authorization: Bearer $QITS_TOKEN`; the ingress gate introspects it and hands the route a JWT with the token's subject as `sub` and `qits:ci-run` as its role. That opens the upgrade with the connection bound to no launch; any other role, `qits:system` included, is refused 403 at the handshake (qits-516), and no identity at all 401. The daemon names its launch in its first frame (`Hello.daemonId`), and `CiDaemonRegistry.admitByToken` checks that launch is recorded against the subject the connection arrived as, closing 1008 `WRONG_RUN` (a launch that is not this token's run's) or `UNKNOWN_DAEMON` (no such launch, or a first frame that is not `Hello`) otherwise. A dial of the launch's own run while its previous connection still reads open is the daemon re-dialling past a drop the host did not see, and supersedes that connection, which is closed 1001 `SUPERSEDED` (qits-1728); a bound connection silent past `qits.ci.daemon.silence-limit-seconds` is closed 1001 `SILENT` and waits out the reconnect grace. There is no per-container secret and no `X-Qits-Ci-Daemon-Id`/`-Secret` header (deleted in qits-515). |
 | out | where the git host answers: ci reads a commit's pipeline config off its content routes — `<base>/git/<projectId>/<repoName>/blob/<rev>/<path>` and `…/tree/<rev>[/<path>]` for a run whose push carried the public pair, `<base>/git/<repoId>/…` for one that did not — and, with no `qits.ci.projects-url` set, its candidate listing off `GET <base>/git` → `{"repositories": [...]}` | `qits.ci.git-host-url` |
 | out | `GET <git host>/githost/api/repository-records` → `{"repositories": [{id, projectId, name, mainBranch, …}]}` — the githost's repository rows (qits-3387; qits-projects' `GET /projects/api/repositories` until then): the candidate list an arriving event is evaluated against, and the only place the public `(projectId, name)` pair can be read. Read only while `qits.ci.projects-url` is set, which stays the kill switch: **unset by default** outside prod, and with no value ci falls back to the git host's storage listing, which is what a clone-alone build needs | `qits.ci.git-host-url`, switched by `qits.ci.projects-url` |
 | out | `GET <base>/projects/api/repositories/{repoId}/release-requests` → `{"requests": [{id, qualifiedId, state, mergedSha, …}]}` — a `contracts.mirror` counterpart's release requests, whose open folds the pact parity check reads (qits-2604). Unset, the counterpart is read at its release alone | `qits.ci.projects-url` |
@@ -204,8 +202,8 @@ address from `qits.ci.domain` (`QITS_DOMAIN`): `$QITS_CI_DAEMON_URL`
 `githost.qits.<domain>`, `$QITS_WORKSPACES_URL`. With no public domain no lease is asked for.
 
 **The slot's daemon is matched to its launch by the launch id it names, bound to the run's token**,
-and its socket outlives the bearer it was opened with (`daemonhost/SocketBearerLifetime`): the edge's
-JWT lives five minutes, and the connection lasts the whole run. A dropped connection waits
+and its socket outlives the bearer it was opened with (`daemonhost/SocketBearerLifetime`): the JWT
+the ingress gate hands on is short-lived, and the connection lasts the whole run. A dropped connection waits
 `qits.ci.daemon.reconnect-grace-seconds` for the daemon to dial again; the in-flight `RunStep` is
 sent again and the daemon ignores a step index it already ran.
 
@@ -661,7 +659,7 @@ single manifest rather than an attestation index the platform registry does not 
 
 **Publishing an npm package needs none of that.** The two npm roots — hosted, where `@qits/*` is
 published, and the pull-through cache of npmjs every install resolves through — are dialled by the
-*step container itself*, through the platform edge, so an npm publish is an ordinary HTTP step with
+*step container itself*, at each service's own host, so an npm publish is an ordinary HTTP step with
 no socket, no `docker: true` and no root-equivalence. **They are code, not configuration**
 (qits-731): every step is told `$QITS_DOMAIN`, the platform's bare public domain, and the roots are
 `https://registry.qits.$QITS_DOMAIN/artifacts/npm/npm/` and `https://mirror.qits.$QITS_DOMAIN/npm/npmjs/`
@@ -781,8 +779,8 @@ qits-workspaces; like the npm pair it is dialled by the step container itself, a
 qits-workspaces' public name, `https://workspaces.qits.<domain>`.
 
 **A step calling any platform service must carry a bearer.** Every address a step is told is a
-public name behind the edge, which answers an unauthenticated call 401. The credential is the run's
-own `ci-run` token: `Authorization: Bearer $QITS_TOKEN`, which the edge introspects. A recipe that
+service's own host, whose ingress gate answers an unauthenticated call 401. The credential is the run's
+own `ci-run` token: `Authorization: Bearer $QITS_TOKEN`, which the gate introspects. A recipe that
 wants the value printed runs `$QITS_PUBLISH_TOKEN_COMMAND`; `$QITS_PUBLISH_TOKEN` carries the same
 value. There is no token endpoint to call and no audience to name: the client-credentials exchange
 a step used to make at `$QITS_GIT_AUTH_TOKEN_URL` with
@@ -2010,8 +2008,8 @@ the next. The run:
    `$QITS_CI_DAEMON_BINARY_URL` presenting `$QITS_TOKEN`, turns the token into the slot's git,
    maven, npm and docker credentials, `chmod +x`, `exec`. It is a constant with **zero
    interpolation**; the whole contract rides as environment.
-2. **Register.** The daemon **dials out** to `wss://ci.qits.<domain>/ci/daemon`, through the edge,
-   presenting the run's token — which the edge forwards as the token's subject with the role
+2. **Register.** The daemon **dials out** to `wss://ci.qits.<domain>/ci/daemon`,
+   presenting the run's token — which the ingress gate hands on as the token's subject with the role
    `qits:ci-run` — and names its launch id in its first frame. It is admitted when that launch is
    recorded against that subject. qits-ci never dials in and never learns an address from a
    container.
@@ -2479,14 +2477,15 @@ a repository's own listing will show.
 
 ## Direct ingress (qits-3260)
 
-`ci.qits.<domain>` is served by the private edge today. With `qits-ingress-core` the service
-takes its callers itself, so the edge can leave. Two switches, one release each:
+`ci.qits.<domain>` was served by the private edge until qits-3261. With `qits-ingress-core` the
+service takes its callers itself: `tls: wildcard` and `ingress: direct` are both set. How the two
+switches behave:
 
 | `deployments.yml` | What happens |
 | --- | --- |
-| no `tls` key | Plain HTTP on 8080 behind the edge, no gate. |
-| `tls: wildcard` (now) | The deployer hands over the platform certificate. At run time the library turns on TLS on 443 (`certificate_reload: restart`), the gate on 8080 and 443, CORS, 421 for a TLS request to another name, and a 5 s shutdown delay. The edge still owns the name and proxies to 8080 with a bearer, which the gate accepts. |
-| `tls: wildcard` and `ingress: direct` | The cutover: qits-dns points the name at the service. Nothing changes inside it. |
+| no `tls` key | Plain HTTP on 8080, no gate. It worked only behind an edge. With the edges retired, it is no longer an option. |
+| `tls: wildcard` alone | The deployer hands over the platform certificate. At run time the library turns on TLS on 443 (`certificate_reload: restart`), the gate on 8080 and 443, CORS, 421 for a TLS request to another name, and a 5 s shutdown delay. This was the step while an edge still owned the name; now `ingress: direct` is the only mode. |
+| `tls: wildcard` and `ingress: direct` (now) | The cutover: qits-dns points the name at the service. Nothing changes inside it. |
 
 **The gate** accepts a `qits-platform` JWT, a `qits_tok_` (as a bearer or a Basic password,
 introspected at idp with this service's own idp client), `Basic oauth2:<JWT>` and a Basic client id
@@ -2496,7 +2495,7 @@ before. Without a credential only `/ci/q/health/*` answers, and the paths below;
 caller holds a `qits:system` JWT.
 
 **No anonymous path; session paths for swagger-ui.** `/ci/q/swagger-ui` and `/ci/q/openapi` open
-with the `qits-session` cookie alone, as the edge let them.
+with the `qits-session` cookie alone, as the retired edge let them.
 
 **Blast radius.** A wrong 401 here stops every build and every release: no daemon socket opens and
 no trigger lands. qits-deployments is not affected, so a platform rollback of this service still
@@ -2512,7 +2511,7 @@ code sends:
 
 | Caller | Credential | What the test does |
 | --- | --- | --- |
-| Every build step's qits-ci-daemon (`/ci/daemon`) | a WebSocket with the run's `qits_tok_` in `Authorization` (a JWT behind the edge) | both forms open the socket (101); without a credential it is 401 |
+| Every build step's qits-ci-daemon (`/ci/daemon`) | a WebSocket with the run's `qits_tok_` in `Authorization` (a JWT, as the retired edge sent it) | both forms open the socket (101); without a credential it is 401 |
 | A step's reports (`PUT /runs/{runId}/steps/{i}/reports/{kind}`) | the run's `qits_tok_` | reaches the route |
 | A step's screenshot record (`PUT`/`GET /runs/{runId}/screenshot-records/{key}`, up to 16 MiB) | the run's `qits_tok_` | an 11 MiB record reaches the route; none is 401 |
 | A step's screenshot record (`PUT|GET /runs/{runId}/screenshot-records/{key}`, up to 16 MiB) | the run's `qits_tok_` | an 11 MiB record reaches the route; none is 401 |

@@ -7,8 +7,8 @@ container per step any more, and no step ever gets a docker socket.
 
 | | the control WebSocket | the lease |
 |---|---|---|
-| what | `wss://ci.qits.<domain>/ci/daemon`, qits-ci's public name behind the platform edge (composed from `QITS_DOMAIN`) | `POST /system/api/leases` at qits-system: slot type `CI`, owner `qits-ci`, owner ref the run id |
-| who opens it | the slot's **`qits-ci-daemon`**, dialling **out** through the edge; qits-ci never dials in | qits-ci, once per run, when the run is queued |
+| what | `wss://ci.qits.<domain>/ci/daemon`, qits-ci's own host (composed from `QITS_DOMAIN`) | `POST /system/api/leases` at qits-system: slot type `CI`, owner `qits-ci`, owner ref the run id |
+| who opens it | the slot's **`qits-ci-daemon`**, dialling **out** to qits-ci's host; qits-ci never dials in | qits-ci, once per run, when the run is queued |
 | what rides it | every step's script one way (`RunStep`), output chunks and lifecycle frames the other, and the run's `Close` | the slot's spec — image pinned by digest, environment, user `1001`, limits — and the lease's state |
 | what it grants | "deliver data about this run", authenticated by the run's `ci-run` token; the launch is named in the daemon's first frame | one container on one target for as long as the run holds the lease |
 | if it goes wrong | the step is recorded `NEVER_STARTED` / `CONNECTION_LOST` | a lease that ends `FAILED` or `EXITED` before the daemon said `Initialized` is the run's first step `LAUNCH_FAILED`, with the lease's own words |
@@ -39,8 +39,8 @@ flowchart LR
 ```
 
 **One address plane.** The slot joins no docker network qits-ci knows of. Every address it is told is
-the public name of a service, `https://<host>.qits.<domain>`, reached through the platform edge with
-the run's token: qits-ci's daemon socket, the git host it clones from, the registry, the mirror,
+the own host of a service, `https://<host>.qits.<domain>`, reached with the run's token, which that
+service's ingress gate checks: qits-ci's daemon socket, the git host it clones from, the registry, the mirror,
 qits-workspaces.
 
 **No docker in a step.** A step that declares `docker: true` is `CONFIG_ERROR` with `docker steps are

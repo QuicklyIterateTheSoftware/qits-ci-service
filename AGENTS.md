@@ -336,8 +336,8 @@ Four things bite:
   carries the `/ci` segment itself — and no machine guard reaches it, which is correct rather than an
   oversight: `MachineAuth` guards only where a handler calls it, and this endpoint calls it nowhere.
   What admits a connection is `@RolesAllowed` at the upgrade and then the launch it names: a step's
-  daemon dials through the edge with its run's `ci-run` token, the edge forwards the token's subject
-  with the role `qits:ci-run`, the daemon's first frame (`Hello`) names its launch, and
+  daemon dials qits-ci's host with its run's `ci-run` token, the ingress gate hands on the token's
+  subject with the role `qits:ci-run`, the daemon's first frame (`Hello`) names its launch, and
   `CiDaemonRegistry.admitByToken` admits it only when that launch is recorded against that subject
   (`WRONG_RUN` otherwise). There is no per-container secret and no `X-Qits-Ci-Daemon-*` header
   (qits-515). `@RolesAllowed` names `qits:ci-run` alone (qits-516): a `qits:system` dial is refused
@@ -345,7 +345,7 @@ Four things bite:
 - **The path is a cross-repo contract.** `CiSlotAddresses` composes
   `wss://ci.qits.<QITS_DOMAIN>/ci/daemon` as `$QITS_CI_DAEMON_URL` and the daemon dials it verbatim
   from `CiDaemonSocket.PATH`. `daemonhost/SocketBearerLifetime` drops the bearer's expiry from that
-  upgrade's identity, so the run-long connection outlives the edge's five-minute JWT.
+  upgrade's identity, so the run-long connection outlives the short-lived JWT the gate hands on.
 - **No untimed wait may enter this package.** A run's driver thread parks here instead of on
   a process, so anything that never returns wedges *all* of CI. That covers three kinds of wait, not
   one: the lifecycle futures (`CiDaemonRegistry.await`), writing a frame (`send`), and closing a
@@ -975,7 +975,7 @@ controller carries a class-level role: **the pair** `{qits:admin, qits:system}` 
 and `CiRepositoryController` — `qits:system` is the machine role and `qits:admin` the human one, and
 a peer that polls a run it asked for must not be handed a person's role to do it — and `qits:system`
 on `CiEventController` and `CiDaemonController`, which is what a machine peer holds
-(`CiDaemonSocket` takes `qits:ci-run` alone, the run's token as the edge forwards it) — with the
+(`CiDaemonSocket` takes `qits:ci-run` alone, the run's token as the ingress gate hands it on) — with the
 trigger method naming the pair itself, since an operator invoking it by hand is one of its two real
 callers and a method-level list replaces the class's rather than adding to it. **Nothing that mutates was widened with them**: `CiRunController.cancelRun` and
 `CiRunController.retryRun` carry their own method-level `qits:admin`, which replaces the class's list
@@ -3206,11 +3206,11 @@ contract, tested where it lives.
     path rather than a fixture with privileged access. The launched qits-ci can mint that token
     because the shared profile switches its qits oidc client on and points it at a stub of
     qits-idp's commissioning surface (`stories/support/StoryRunTokens`).
-  - **There is no edge in the suite, so a story daemon arrives as what the edge forwards.**
+  - **The stories run without the ingress gate, so a story daemon arrives as what the gate hands on.**
     `CiDaemonSocket`'s `@RolesAllowed` is enforced at the HTTP *upgrade*. `StoryDaemon` presents a
     JWT minted by the mock idp — `sub` the token's subject, role `qits:ci-run` — and names its launch
-    in its `Hello`. The real binary presents the RAW token, which qits-ci does not read, so
-    `CiDaemonPinIT` puts `stories/support/StoryEdge` in between: it takes the binary's bearer and
+    in its `Hello`. The real binary presents the RAW token, which only the gate reads, so
+    `CiDaemonPinIT` puts `stories/support/StoryEdge` in between: it stands in for the gate, takes the binary's bearer and
     forwards the connection as that JWT, relaying frames both ways.
   - **Fixture setup is invisible to both taps by construction.** `stories/support/StoryOrigin`
     writes a bare repository onto the stub git host's disk with a plain `ProcessBuilder` `git` — no
