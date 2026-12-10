@@ -345,7 +345,8 @@ Four things bite:
 - **The path is a cross-repo contract.** `CiSlotAddresses` composes
   `wss://ci.qits.<QITS_DOMAIN>/ci/daemon` as `$QITS_CI_DAEMON_URL` and the daemon dials it verbatim
   from `CiDaemonSocket.PATH`. `daemonhost/SocketBearerLifetime` drops the bearer's expiry from that
-  upgrade's identity, so the run-long connection outlives the short-lived JWT the gate hands on.
+  upgrade's identity, so the run-long connection outlives the five-minute JWT the gate hands on for
+  the run's `qits_tok_` (idp's `qits.idp.token-introspection-jwt-ttl-seconds=300`).
 - **No untimed wait may enter this package.** A run's driver thread parks here instead of on
   a process, so anything that never returns wedges *all* of CI. That covers three kinds of wait, not
   one: the lifecycle futures (`CiDaemonRegistry.await`), writing a frame (`send`), and closing a
@@ -943,8 +944,10 @@ listing that is both unscoped and otherwise unbounded.
 
 **The machine guard is a call in the handler, not a filter over a path.** Both guarded writes sit on
 the **machine arm** — `if (MachineIdentity.isMachine(identity))` — because both have two real
-callers: a peer with a bearer, and an operator on the edge's forwarded `X-Qits-User`/`X-Qits-Roles`
-session, which carries no token at all and is judged by the roles. `CiRunController.cancelReleaseRequestRuns`
+callers: a peer with a bearer, and an operator. Since the edge's removal an operator also presents
+a JWT (the CLI's or the browser page's person token), so both take the machine arm, and the operator
+passes it on `qits:admin` with no `project` claim. The `!isMachine` arm is reached only with the
+ingress gate off, as in the tests. `CiRunController.cancelReleaseRequestRuns`
 asks for `project=*`; `CiEventController`'s trigger asks the claim itself — `MachineAuth.require()`
 for presence and audience, then the `project` claim read off the identity — and hands the value to
 the engine as a scope, because "granted some project" is not an equality check and the narrowing is
@@ -1582,8 +1585,8 @@ names"), and what follows is what biting it feels like.
   TARGET", and absence must never mean yes there; this door asks "what may I evaluate FOR you", a
   question a role can answer. `CiEventController.scopeOf`'s javadoc carries the argument in full. The guard sits on the **machine arm** the way
   `cancelReleaseRequestRuns`'s does, and the method carries the `{qits:admin, qits:system}` pair
-  rather than the class's machine-only role, because an operator's forwarded session is this door's
-  other real caller. What was refused live, and made the documented re-fire mechanism unusable: a
+  rather than the class's machine-only role, because an operator's `qits:admin` bearer is this
+  door's other real caller. What was refused live, and made the documented re-fire mechanism unusable: a
   commissioned client holding `qits:system` and its own project's claim, 403 here while every other
   `/ci/api` read answered it. The **id default is load-bearing**: a
   fresh random UUID per call, or the dedupe below silently drops every rerun. A caller that passes
@@ -2850,10 +2853,9 @@ and governs both roles identically.
 `qits-auth-core` jar (`components/qits-integrations/qits-integrations-quarkus-javalib/`), and
 `service/pom.xml` says so in a comment beside the dependency. There is no `security` package here any more, and no filter.
 
-**Users** are headers. `ForwardAuthMechanism` reads `X-Qits-User` and `X-Qits-Roles` into a
-`SecurityIdentity`; this service authenticates no person. The platform edge establishes the
-session, and `qits-gateway` strips and re-asserts its reserved `X-Qits-*` namespace. That hygiene is
-the entire reason the headers can be trusted here. There is no auth variant to select in this
+**Users** are bearers too. A person's `qits` CLI and the browser pages hold the same idp token
+(`credential_type=cli`, roles in `groups`); qits-auth-core has had no `ForwardAuthMechanism` since
+qits-543, and the ingress gate drops `X-Qits-User` and `X-Qits-Roles` from every caller. There is no auth variant to select in this
 service: the read routes accept `qits:admin` or `qits:system`, the two run-scoped writes (`cancel`
 and `retry`) take `qits:admin` or a project-bound `qits:agent` but never `qits:system`, the
 release-request cancellation **and the manual trigger** take
