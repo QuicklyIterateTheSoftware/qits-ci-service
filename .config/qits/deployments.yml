@@ -73,7 +73,7 @@ update_order: stop-first
 # root, which sits under the primary route above.
 api-docs: /ci/q/swagger-ui
 
-# Direct ingress, release A (qits-3260): the deployer hands the service the platform certificate
+# Direct ingress (qits-3260): the deployer hands the service the platform certificate
 # (QITS_TLS_CERT_FILE, QITS_TLS_KEY_FILE, QITS_SERVED_HOSTS), and qits-ingress-core turns on TLS on
 # 443 and the gate on 8080 and 443. Callers reach 443 directly (`ingress: direct`, below). A swarm secret
 # never changes in a running task, so a renewed certificate takes a restart. Revert: delete these
