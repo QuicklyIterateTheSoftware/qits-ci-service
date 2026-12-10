@@ -217,6 +217,43 @@ public class CiQueuedRunTest extends CiTestSupport {
     assertNull(noMain.lastMainRun(), "never run on main is a null, not a substitute");
   }
 
+  @Test
+  public void aRepositorySummaryNamesTheArchetypeOfItsNewestComposedRun() throws Exception {
+    // qits-3653: a release request's automation runs carry no archetype and are often the newest,
+    // so the summary's archetype is the newest run's that has one, not the newest run's.
+    String repoId = "archetype-" + UUID.randomUUID();
+    executePipeline(repoId, "main", "3".repeat(40), CONFIG_ONE_STEP);
+    executePipeline(repoId, "main", "4".repeat(40), CONFIG_ONE_STEP);
+    executePipeline(repoId, "main", "5".repeat(40), CONFIG_ONE_STEP);
+    List<CiRun> newestFirst = CiRun.list("repoId = ?1 order by createdAt desc, id desc", repoId);
+    QuarkusTransaction.requiringNew()
+        .run(
+            () -> {
+              CiRun.update("archetypeName = 'npm-library' where id = ?1", newestFirst.get(2).id);
+              CiRun.update("archetypeName = 'java-service' where id = ?1", newestFirst.get(1).id);
+            });
+    forgetLoadedEntities();
+
+    CiRunService.RepositorySummary summary =
+        service.repositorySummaries().stream()
+            .filter(s -> s.repositoryId().equals(repoId))
+            .findFirst()
+            .orElseThrow();
+    assertNull(summary.lastRun().archetypeName, "the newest run was composed from no archetype");
+    assertEquals("java-service", summary.archetypeName());
+
+    // A repository none of whose runs was composed from an archetype names none.
+    String none = "noarchetype-" + UUID.randomUUID();
+    executePipeline(none, "main", "6".repeat(40), CONFIG_ONE_STEP);
+    forgetLoadedEntities();
+    assertNull(
+        service.repositorySummaries().stream()
+            .filter(s -> s.repositoryId().equals(none))
+            .findFirst()
+            .orElseThrow()
+            .archetypeName());
+  }
+
   // --- the cancellation that arrives before the run starts ---
 
   @Test

@@ -25,7 +25,7 @@
         "releaseRequestQualifiedId": null,
         "retryOfRunId": null,
         "configPath": ".config/qits/ci-event-build.yml",
-        "archetypeName": null,
+        "archetypeName": "java-service",
         "archetypeConfigPath": null,
         "archetypeRev": null,
         "archetypeVersion": null,
@@ -69,7 +69,7 @@
         "releaseRequestQualifiedId": null,
         "retryOfRunId": null,
         "configPath": ".config/qits/ci-event-build.yml",
-        "archetypeName": null,
+        "archetypeName": "java-service",
         "archetypeConfigPath": null,
         "archetypeRev": null,
         "archetypeVersion": null,
@@ -91,7 +91,8 @@
         "oomKills": null,
         "oomScope": null,
         "autoRetryDeferredUntil": null
-      }
+      },
+      "archetypeName": "java-service"
     },
     {
       "repositoryId": "00000000-0000-4000-8000-000000000003",
@@ -118,7 +119,7 @@
         "releaseRequestQualifiedId": null,
         "retryOfRunId": null,
         "configPath": ".config/qits/ci-event-build.yml",
-        "archetypeName": null,
+        "archetypeName": "daemon",
         "archetypeConfigPath": null,
         "archetypeRev": null,
         "archetypeVersion": null,
@@ -162,7 +163,7 @@
         "releaseRequestQualifiedId": null,
         "retryOfRunId": null,
         "configPath": ".config/qits/ci-event-build.yml",
-        "archetypeName": null,
+        "archetypeName": "daemon",
         "archetypeConfigPath": null,
         "archetypeRev": null,
         "archetypeVersion": null,
@@ -184,7 +185,8 @@
         "oomKills": null,
         "oomScope": null,
         "autoRetryDeferredUntil": null
-      }
+      },
+      "archetypeName": "daemon"
     },
     {
       "repositoryId": "00000000-0000-4000-8000-000000000004",
@@ -255,7 +257,7 @@
         "releaseRequestQualifiedId": null,
         "retryOfRunId": null,
         "configPath": ".config/qits/ci-event-build.yml",
-        "archetypeName": null,
+        "archetypeName": "spa-frontend",
         "archetypeConfigPath": null,
         "archetypeRev": null,
         "archetypeVersion": null,
@@ -277,7 +279,8 @@
         "oomKills": null,
         "oomScope": null,
         "autoRetryDeferredUntil": null
-      }
+      },
+      "archetypeName": "spa-frontend"
     },
     {
       "repositoryId": "00000000-0000-4000-8000-000000000005",
@@ -370,7 +373,8 @@
         "oomKills": null,
         "oomScope": null,
         "autoRetryDeferredUntil": null
-      }
+      },
+      "archetypeName": "java-service"
     }
   ]
 }

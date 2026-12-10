@@ -5620,13 +5620,19 @@ public class CiRunService {
    *     asking two questions that usually have one answer.
    */
   public record RepositorySummary(
-      String repositoryId, String projectId, String repoName, CiRun lastRun, CiRun lastMainRun) {}
+      String repositoryId,
+      String projectId,
+      String repoName,
+      CiRun lastRun,
+      CiRun lastMainRun,
+      String archetypeName) {}
 
   /**
    * The summary behind {@code GET /ci/api/repositories/summary} — {@link #repositoryIds} with the
    * two runs a client would otherwise fetch a listing per repository to find.
    *
-   * <p>Two queries per repository rather than one grouped query over everything. Both are index-hit
+   * <p>Three queries per repository rather than one grouped query over everything (the third, the
+   * newest archetype, qits-3653). Both are index-hit
    * top-1 reads, the repository count is the number of repositories on the platform, and the
    * alternative — a window function or a fetch of every run — is either an ordering the entity
    * mapping would have to be taught or exactly the unbounded read this endpoint exists to spare the
@@ -5654,7 +5660,8 @@ public class CiRunService {
                   last == null ? null : last.projectId,
                   last == null ? null : last.repoName,
                   last,
-                  runs.newestForBranch(repoId, MAIN_BRANCH).orElse(null));
+                  runs.newestForBranch(repoId, MAIN_BRANCH).orElse(null),
+                  last == null ? null : runs.newestArchetypeFor(repoId).orElse(null));
             })
         // A repository is listed because it has runs, but the listing and these reads are separate
         // queries: a deletion in between must drop the entry rather than answer with a null lastRun.

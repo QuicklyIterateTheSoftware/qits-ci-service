@@ -91,7 +91,8 @@
         "oomKills": null,
         "oomScope": null,
         "autoRetryDeferredUntil": null
-      }
+      },
+      "archetypeName": null
     },
     {
       "repositoryId": "00000000-0000-4000-8000-000000000008",
@@ -184,7 +185,8 @@
         "oomKills": null,
         "oomScope": null,
         "autoRetryDeferredUntil": null
-      }
+      },
+      "archetypeName": null
     }
   ]
 }

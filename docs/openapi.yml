@@ -591,6 +591,8 @@ components:
           $ref: "#/components/schemas/CiRunDto"
         lastMainRun:
           $ref: "#/components/schemas/CiRunDto"
+        archetypeName:
+          type: string
     RerunReleaseRequestPhaseRequest:
       type: object
       required:
@@ -1555,4 +1557,4 @@ paths:
         - qits:ci-run
 info:
   title: qits-ci API
-  version: 2026.1209.142948
+  version: 2026.1209.200319

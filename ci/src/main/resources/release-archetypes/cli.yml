@@ -213,10 +213,17 @@ release-request:
       # any other way; the CLI's `contracts` report kind is what reads that directory back after the
       # step ends.
       #
+      # `console` AS WELL AS `json` (qits-3675). Naming the reporters replaces Pact-JVM's default
+      # console reporter, and the JUnit 5 verifier builds a failed check's AssertionError from that
+      # reporter alone: without it a mismatch reaches this log only as "Test failed. Enable the
+      # console reporter to see the details", and the JSON report does not carry it either. The
+      # console reporter writes no file into reportDir, only stdout and that assertion message,
+      # which surefire prints in this log with the failing test; the JSON stays where it was.
+      #
       # SET WHETHER OR NOT THE COVERAGE AGENT'S FETCH ABOVE SUCCEEDED: it must not sit inside that
       # `if`/`else`, so it is composed as its own always-set part and JAVA_TOOL_OPTIONS below is
       # built from both parts rather than from one living inside the other's branch.
-      pact_options="-Dpact.verification.reports=json -Dpact.verification.reportDir=$PWD/.qits-reports/pact-verification"
+      pact_options="-Dpact.verification.reports=console,json -Dpact.verification.reportDir=$PWD/.qits-reports/pact-verification"
 
       env "JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }${jacoco_options:+$jacoco_options }$pact_options" \
         ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
