@@ -1,6 +1,7 @@
 package eu.wohlben.qits.ci.control;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Which repositories the trigger engine asks about when an event arrives. <b>One method</b>, so that
@@ -65,5 +66,28 @@ public interface CiCandidateRepos {
    */
   default List<CiRepoRef> placed() {
     return candidates();
+  }
+
+  /**
+   * The archived catalogue entry for {@code repoId} (by storage id, or public name when no storage
+   * id matches), if the platform's repository catalogue marks it as archived (qits-3743). Empty
+   * when the repository is active, absent from the catalogue, or the catalogue could not be read.
+   */
+  default Optional<CiRepoRef> archived(String repoId) {
+    if (repoId == null || repoId.isBlank()) {
+      return Optional.empty();
+    }
+    List<CiRepoRef> entries = placed();
+    for (CiRepoRef candidate : entries) {
+      if (repoId.equals(candidate.repoId())) {
+        return candidate.archived() ? Optional.of(candidate) : Optional.empty();
+      }
+    }
+    for (CiRepoRef candidate : entries) {
+      if (repoId.equals(candidate.name())) {
+        return candidate.archived() ? Optional.of(candidate) : Optional.empty();
+      }
+    }
+    return Optional.empty();
   }
 }

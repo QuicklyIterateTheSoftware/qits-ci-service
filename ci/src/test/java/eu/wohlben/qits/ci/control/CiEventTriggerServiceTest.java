@@ -790,6 +790,105 @@ public class CiEventTriggerServiceTest extends CiTestSupport {
     assertEquals(List.of(), runService.runsFor(repoId));
   }
 
+  // --- archived repositories (qits-3743) ---------------------------------------------------------
+
+  @Test
+  public void anArchivedRepositoryIsSkippedDuringTriggerEvaluation() throws Exception {
+    String archivedId = "archived-" + UUID.randomUUID().toString().substring(0, 8);
+    CiRepoRef active = CiRepoRef.of(repoId, "qits", "qits-active-service", false);
+    CiRepoRef archived = CiRepoRef.of(archivedId, "qits", "qits-archived-service", true);
+    fakeCandidates.setRefs(active, archived);
+
+    seedTrigger(TRIGGER_PATH, TRIGGER);
+    fakeConfig.putTriggers(
+        archivedId,
+        "main",
+        HEAD,
+        new EventTriggerFile(TRIGGER_PATH, TRIGGER),
+        new EventTriggerFile(RELEASE_REQUEST_PATH, RELEASE_REQUEST_TRIGGER),
+        new EventTriggerFile(
+            ".config/qits/ci-event-release.yml",
+            """
+            event: SCMRelease
+            when:
+              - repository: { exact: qits-archived-service }
+            steps:
+              - image: alpine:3
+                script: echo publish
+            """),
+        new EventTriggerFile(
+            ".config/qits/ci-event-push.yml",
+            """
+            event: SCMPublishCommit
+            when:
+              - repoId: { exact: qits-archived-service }
+            steps:
+              - image: alpine:3
+                script: echo push
+            """));
+
+    // 1. Broadcast event matching both: active runs, archived is never even asked.
+    CiEventTriggerService.Evaluation broadcast =
+        engine.evaluate(arrival(UUID.randomUUID().toString(), "BuildSuccessful", PAYLOAD));
+    suiteRunner.awaitIdle();
+    forgetLoadedEntities();
+    assertEquals(1, broadcast.repositoriesRead(), "only the active repository is evaluated");
+    assertTrue(broadcast.repositoriesUnreadable().isEmpty());
+    assertEquals(1, runService.runsFor(repoId).size(), "active repository triggers normally");
+    assertTrue(runService.runsFor(archivedId).isEmpty(), "archived repository records no run");
+    assertFalse(
+        fakeConfig.addressed().stream().anyMatch(ref -> ref.repoId().equals(archivedId)),
+        "git host is never even asked for an archived repository's triggers");
+
+    // 2. Targeted ReleaseRequestChanged naming the archived repo settles cleanly with no run.
+    String rrPayload =
+        "{\"repoName\":\"qits-archived-service\",\"backingBranch\":\"release/r-arch\","
+            + "\"mergedSha\":\"" + "b".repeat(40) + "\",\"releaseRequestId\":\"r-arch\"}";
+    CiEventTriggerService.Evaluation rrEval =
+        engine.evaluate(arrival(UUID.randomUUID().toString(), "ReleaseRequestChanged", rrPayload));
+    assertTrue(rrEval.runIds().isEmpty());
+    assertTrue(rrEval.repositoriesUnreadable().isEmpty(), "archived repo must not leave event owed");
+
+    // 3. Targeted SCMRelease naming the archived repo settles cleanly with no run.
+    String releasePayload =
+        "{\"repository\":\"" + archivedId + "\",\"repositoryName\":\"qits-archived-service\","
+            + "\"version\":\"2026.1211.1\",\"commitSha\":\"" + "c".repeat(40) + "\"}";
+    CiEventTriggerService.Evaluation releaseEval =
+        engine.evaluate(arrival(UUID.randomUUID().toString(), "SCMRelease", releasePayload));
+    assertTrue(releaseEval.runIds().isEmpty());
+    assertTrue(
+        releaseEval.repositoriesUnreadable().isEmpty(), "archived repo must not leave event owed");
+
+    // 4. Targeted SCMPublishCommit naming the archived repo creates no run.
+    String pushPayload =
+        "{\"repoId\":\"" + archivedId + "\",\"repoName\":\"qits-archived-service\","
+            + "\"branch\":\"main\",\"newSha\":\"" + "d".repeat(40) + "\"}";
+    CiEventTriggerService.Evaluation pushEval =
+        engine.evaluate(arrival(UUID.randomUUID().toString(), "SCMPublishCommit", pushPayload));
+    assertTrue(pushEval.runIds().isEmpty());
+    assertTrue(runService.runsFor(archivedId).isEmpty(), "still zero runs for archived repository");
+  }
+
+  @Test
+  public void aPlatformPipelineTargetingAnArchivedRepositoryCreatesNoRun() {
+    String archivedId = "archived-" + UUID.randomUUID().toString().substring(0, 8);
+    CiRepoRef active = CiRepoRef.of(repoId, "qits", "qits-active-service", false);
+    CiRepoRef archived = CiRepoRef.of(archivedId, "qits", "qits-archived-service", true);
+    fakeCandidates.setRefs(active, archived);
+    fakeConfig.putTriggers(repoId, "main", HEAD);
+    fakeConfig.putTriggers(archivedId, "main", HEAD);
+
+    String bumpPayload =
+        "{\"repository\":\"qits-archived-service\",\"group\":\"targeted\","
+            + "\"branch\":\"maintenance/test\",\"changes\":[]}";
+    CiEventTriggerService.Evaluation eval =
+        engine.evaluate(arrival(UUID.randomUUID().toString(), "MaintenanceBump", bumpPayload));
+
+    assertTrue(eval.runIds().isEmpty(), "platform pipeline must not trigger for an archived repo");
+    assertTrue(eval.repositoriesUnreadable().isEmpty());
+    assertTrue(runService.runsFor(archivedId).isEmpty());
+  }
+
   /** The state a process that died between the claim and the run leaves in ci's own store. */
   private void ownedByADeadProcess(String eventId, String eventName, String payload) {
     QuarkusTransaction.requiringNew()

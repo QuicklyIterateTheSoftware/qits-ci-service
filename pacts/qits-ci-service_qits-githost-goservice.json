@@ -124,11 +124,13 @@
           "content": {
             "repositories": [
               {
+                "archived": false,
                 "id": "00000000-0000-4000-8000-000000000002",
                 "name": "contract-service",
                 "projectId": "00000000-0000-4000-8000-000000000001"
               },
               {
+                "archived": false,
                 "id": "00000000-0000-4000-8000-000000000002",
                 "name": "contract-service",
                 "projectId": "00000000-0000-4000-8000-000000000001"
@@ -151,6 +153,14 @@
                 {
                   "match": "type",
                   "min": 2
+                }
+              ]
+            },
+            "$.repositories[*].archived": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             },

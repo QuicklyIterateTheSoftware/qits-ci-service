@@ -168,6 +168,35 @@ public class ListedAndKnownCiReposTest {
     assertTrue(known.placed().isEmpty(), "the known set places nothing");
   }
 
+  @Test
+  public void anArchivedRepositoryIsExcludedFromCandidatesEvenWhenPresentInKnownCiRepos() {
+    // qits-3743: KnownCiRepos holds every repoId that ever ran CI. Filtering archived entries out
+    // of the listing alone would let KnownCiRepos re-add them; ListedAndKnownCiRepos must remove
+    // any repoId whose catalogue entry is archived while still placing it for scope & retry checks.
+    String archivedUuid = someId("archived");
+    String activeUuid = someId("active");
+    persistRun(archivedUuid, "qits", "qits-archived-service");
+    persistRun(activeUuid, "qits", "qits-active-service");
+    projects.set(
+        CiRepoRef.of(archivedUuid, "qits", "qits-archived-service", true),
+        CiRepoRef.of(activeUuid, "qits", "qits-active-service", false));
+
+    List<CiRepoRef> all = candidates.candidates();
+    assertFalse(
+        all.stream().anyMatch(ref -> ref.repoId().equals(archivedUuid)),
+        "archived repository must not be a trigger candidate even though KnownCiRepos knows it: "
+            + all);
+    assertTrue(
+        all.stream().anyMatch(ref -> ref.repoId().equals(activeUuid) && !ref.archived()),
+        "active repository remains a trigger candidate: " + all);
+
+    assertTrue(
+        candidates.archived(archivedUuid).isPresent(),
+        "placed catalogue still reports archived status for retry/rerun refusal");
+    assertEquals("qits-archived-service", candidates.archived(archivedUuid).orElseThrow().display());
+    assertTrue(candidates.archived(activeUuid).isEmpty(), "active repo is not archived");
+  }
+
   private void persistRun(String repoId, String projectId, String repoName) {
     CiRun run = new CiRun();
     run.id = UUID.randomUUID().toString();
