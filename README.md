@@ -1787,7 +1787,14 @@ moved its `*-golden-masters` pin (qits-1516), each committing only `:(glob)pacts
 refuses root) runs `./mvnw test` with `-Dgolden.update=true` and `QITS_GOLDEN_UPDATE=true`, and
 `golden-recordings-npm` (`node-browser-base`, 1800 s) installs as `screenshot-baselines` does and runs
 `npm run --if-present test` with `QITS_GOLDEN_UPDATE=true`. Neither has a `check-outputs:` arm: QA's
-own test run, without the switch, is the check. And `cli-tapes` (`vhs-base` declared, 3600 s,
+own test run, without the switch, is the check. Their Go sibling, `pacts-go` (1800 s, the ci-slot
+image's own user, qits-3737), also committing only `:(glob)pacts/*.json`, runs `TestOwnPacts` alone
+with `QITS_GOLDEN_UPDATE=true` and CGO on, from each package that declares it; a Go repository with
+neither the test nor `pacts/*.json` records nothing and is green, one with pacts and no test fails.
+It DOES have a `check-outputs:` arm: the `go-service` archetype's QA step skips `TestOwnPacts` in its
+own `go test` run and declares `check-outputs: [pacts-go]`, so a stale pact there is a
+`stale-outputs` report naming `pacts-go` and its regenerate command (`OUTPUT_CHECK_PATHS` checks
+`:(glob)pacts/*.json`). And `cli-tapes` (`vhs-base` declared, 3600 s,
 `build: true`, epic qits-881), committing `tapes/golden/` and `tapes/recordings/`: a repository with
 no `tapes/prepare.sh` has no tapes and the run is green; otherwise the hook is SOURCED
 (`. ./tapes/prepare.sh`, bash, `set -eu`, so what it exports — `PATH`, the CLI's `QITS_URL_*` — reaches

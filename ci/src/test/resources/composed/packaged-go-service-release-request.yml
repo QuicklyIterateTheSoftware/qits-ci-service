@@ -1143,6 +1143,8 @@ steps:
 
       # VET AND TEST EVERY MODULE, and keep going after a failure: a red module's neighbours still
       # report, and the step fails at the end. One JUnit file and one coverprofile per module.
+      # TestOwnPacts is skipped here and run by the pacts-go output check after this script, in
+      # update mode, so a stale pact is reported as that kind (qits-3737).
       for dir in $modules; do
         if [ "$dir" = . ]; then
           tag=root
@@ -1154,7 +1156,7 @@ steps:
         echo "go vet and go test in $dir"
         (cd "$dir" && go vet ./...) || status=1
         (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
-          -coverprofile="$reports/$cover" ./...) || status=1
+          -skip '^TestOwnPacts$' -coverprofile="$reports/$cover" ./...) || status=1
       done
       exit "$status"
       QITS_SLOT_EOF
@@ -1167,6 +1169,70 @@ steps:
       qits_step_exit=$?
       set -e
       qits_script_exit=$qits_step_exit
+      # --- platform output check: the generators run, then git status on their paths ---
+      qits_stale=
+      qits_regenerate=
+      export QITS_CI_STALE_OUTPUTS=/tmp/qits-stale-outputs.tsv
+      : > "$QITS_CI_STALE_OUTPUTS"
+      cat > /tmp/qits-check-pacts-go.sh <<'QITS_CHECK_EOF'
+      if [ -f pom.xml ] || [ ! -f go.mod ]; then
+        echo "no root go.mod, or a root pom.xml: pacts-go re-records a Go repository's pacts; a maven build's are golden-recordings-maven's" >&2
+        exit 1
+      fi
+
+      # Every package with the test, as ./<dir>, once each. vendor/ and testdata/ are no part of the
+      # repository's own tests.
+      packages=$(grep -rlE --include='*_test.go' --exclude-dir=vendor --exclude-dir=testdata \
+        --exclude-dir=node_modules '^func TestOwnPacts\(' . | sed 's#/[^/]*$##' | sort -u)
+      if [ -z "$packages" ]; then
+        set -- pacts/*.json
+        if [ -f "$1" ]; then
+          echo "a Go repository that commits pacts/*.json and has no TestOwnPacts: nothing re-records them (qits-integrations-golib contracts)" >&2
+          exit 1
+        fi
+        echo "no TestOwnPacts and no pacts/*.json: this Go repository records no pacts"
+        exit 0
+      fi
+
+      export CGO_ENABLED=1
+      for package in $packages; do
+        echo "re-recording the pacts of $package"
+        (cd "$package" && QITS_GOLDEN_UPDATE=true go test -count=1 -run '^TestOwnPacts$' .)
+      done
+      QITS_CHECK_EOF
+      if [ "$qits_step_exit" -eq 0 ]; then
+        echo "qits-ci: checking pacts-go" >&2
+        set +e
+        if command -v bash > /dev/null 2>&1; then
+          bash -eu /tmp/qits-check-pacts-go.sh
+        else
+          sh -eu /tmp/qits-check-pacts-go.sh
+        fi
+        qits_check_exit=$?
+        set -e
+        if [ "$qits_check_exit" -ne 0 ]; then
+          echo "qits-ci: the pacts-go generator failed (exit $qits_check_exit), so its outputs were not checked" >&2
+          qits_step_exit=$qits_check_exit
+        elif ! qits_changed=$(git status --porcelain --untracked-files=all -- ':(glob)pacts/*.json'); then
+          echo "qits-ci: git status failed, so the pacts-go outputs were not checked" >&2
+          qits_step_exit=1
+        elif [ -n "$qits_changed" ]; then
+          printf '%s\n' "$qits_changed" >&2
+          git --no-pager diff --no-color -- ':(glob)pacts/*.json' > /tmp/qits-check-pacts-go.diff || true
+          head -n 200 /tmp/qits-check-pacts-go.diff >&2 || true
+          qits_diff_lines=$(wc -l < /tmp/qits-check-pacts-go.diff) || qits_diff_lines=0
+          if [ "${qits_diff_lines:-0}" -gt 200 ]; then
+            echo "qits-ci: diff truncated at 200 lines" >&2
+          fi
+          qits_stale="${qits_stale:+$qits_stale, }pacts-go"
+          qits_regenerate="${qits_regenerate:+$qits_regenerate; }qits release-request regenerate --project ${QITS_CI_PROJECT_ID:-<project>} --repository ${QITS_CI_REPO_NAME:-<repository>} --kind pacts-go"
+          printf '%s\t%s\n' pacts-go "qits release-request regenerate --project ${QITS_CI_PROJECT_ID:-<project>} --repository ${QITS_CI_REPO_NAME:-<repository>} --kind pacts-go" >> "$QITS_CI_STALE_OUTPUTS"
+        fi
+      fi
+      if [ -n "$qits_stale" ]; then
+        echo "qits-ci: stale outputs: $qits_stale — regenerate with: $qits_regenerate" >&2
+        qits_step_exit=1
+      fi
       # --- platform golden-master coverage check, report-only: never changes the verdict ---
       export QITS_CI_UNCOVERED_OPERATIONS=/tmp/qits-uncovered-operations.tsv
       rm -f "$QITS_CI_UNCOVERED_OPERATIONS"

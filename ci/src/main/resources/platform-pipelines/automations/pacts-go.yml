@@ -1,0 +1,72 @@
+# Re-record a Go consumer's pacts, `pacts/*.json`, on a release request's fold: the `pacts-go`
+# kind of qits-maintenance's release-request automations (qits-3737), the Go sibling of
+# `golden-recordings-maven` and `golden-recordings-npm`.
+#
+# A KIND FILE, not a pipeline. qits-ci's CiAutomationComposer composes it into a platform
+# trigger on `ReleaseRequestAutomation` selected by `kind: pacts-go` (this file's name), and
+# wraps the script below in the platform's own prelude and postlude:
+#
+#   prelude   validates the payload, fetches the fold (`baseRef`) and refuses with
+#             "superseded before start" unless it is still `foldSha`; checks it out, gives the
+#             step a writable HOME and works out the commit subject's work item
+#   script    this file's, run as data in a child shell
+#   postlude  stages only the payload's `commitPaths`, commits `chore(<item>): update pacts go`
+#             (or prints `unchanged` and exits 0), and makes a plain push to the payload's
+#             `branch`
+#
+# So nothing here touches a ref or makes a commit.
+#
+# WHY IT EXISTS. Every Go service's `TestOwnPacts` (internal/contracts, qits-integrations-golib's
+# `contracts` package) compares the committed `pacts/*.json` with what it records now and fails
+# with "... is stale: run with QITS_GOLDEN_UPDATE=true and review the diff". A pact recorded
+# through qits-integrations-golib carries the library's version in its `qits-via` block, and a
+# library release may change a recorded interaction too (2026.1211.13127 reshaped the
+# `auth.ClientCredentials: issueToken` form body), so every dependency bump of the library, or of
+# a provider's `*-golden-masters` module, went red in QA until somebody re-recorded by hand.
+# qits-maintenance sends this kind for a repository with a root go.mod and neither a root pom.xml
+# nor a root package.json (those are the golden-recordings kinds').
+#
+# THE ONLY PATH COMMITTED IS `pacts/*.json` - qits-maintenance sends exactly `:(glob)pacts/*.json`
+# for this kind, the flat directory every Go consumer records into. Only `TestOwnPacts` runs, so
+# nothing else is rewritten: not the provider's own golden masters (`TestGoldenMasters` reads the
+# same switch), not the entity docs, not `docs/openapi.yml`.
+#
+# THE QA CHECK IS THIS SCRIPT. The go-service archetype's QA step declares `check-outputs:
+# [pacts-go]` and leaves `TestOwnPacts` out of its own `go test` run, so a stale pact there is a
+# `stale-outputs` report naming this kind and its `qits release-request regenerate` command,
+# rather than an anonymous test failure. That check runs this text verbatim, so it cannot
+# disagree with the regeneration: a Go repository with no `TestOwnPacts` and no `pacts/*.json`
+# records nothing and passes, one with pacts and no test that writes them fails.
+#
+# Each package that declares `TestOwnPacts` is tested from its own directory, so a package in a
+# nested module records as well as one in the root module. CGO is on, as in go-service's QA step:
+# pact-go links libpact_ffi, which the ci-slot image carries with gcc. `-count=1`, because go's
+# test cache does not know the update switch. A failing test fails the run, and nothing is
+# committed: the update switch rewrites a pact that differs, it does not excuse an interaction
+# the mock server refused.
+timeout-seconds: 1800
+script: |
+  if [ -f pom.xml ] || [ ! -f go.mod ]; then
+    echo "no root go.mod, or a root pom.xml: pacts-go re-records a Go repository's pacts; a maven build's are golden-recordings-maven's" >&2
+    exit 1
+  fi
+
+  # Every package with the test, as ./<dir>, once each. vendor/ and testdata/ are no part of the
+  # repository's own tests.
+  packages=$(grep -rlE --include='*_test.go' --exclude-dir=vendor --exclude-dir=testdata \
+    --exclude-dir=node_modules '^func TestOwnPacts\(' . | sed 's#/[^/]*$##' | sort -u)
+  if [ -z "$packages" ]; then
+    set -- pacts/*.json
+    if [ -f "$1" ]; then
+      echo "a Go repository that commits pacts/*.json and has no TestOwnPacts: nothing re-records them (qits-integrations-golib contracts)" >&2
+      exit 1
+    fi
+    echo "no TestOwnPacts and no pacts/*.json: this Go repository records no pacts"
+    exit 0
+  fi
+
+  export CGO_ENABLED=1
+  for package in $packages; do
+    echo "re-recording the pacts of $package"
+    (cd "$package" && QITS_GOLDEN_UPDATE=true go test -count=1 -run '^TestOwnPacts$' .)
+  done

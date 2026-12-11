@@ -3416,6 +3416,51 @@ public class CiReleaseComposerTest {
   }
 
   @Test
+  public void aQaStepCheckingPactsGoReRecordsTheOwnPactsAndReportsThemStale() {
+    String qa =
+        CiReleaseComposer.compose(
+                REPO,
+                slots(
+                    """
+                    release-request:
+                      - image: qits/build-images/ci-slot:latest
+                        check-outputs: [pacts-go]
+                        script: |
+                          echo testing everything but TestOwnPacts
+                    """),
+                null)
+            .releaseRequestDocument();
+    assertEquals(
+        List.of(":(glob)pacts/*.json"), CiReleaseComposer.OUTPUT_CHECK_PATHS.get("pacts-go"));
+    // The generator is the kind file's: TestOwnPacts in update mode, in each package declaring it.
+    assertTrue(qa.contains("qits-ci: checking pacts-go"), qa);
+    assertTrue(
+        qa.contains("QITS_GOLDEN_UPDATE=true go test -count=1 -run '^TestOwnPacts$' ."), qa);
+    assertTrue(
+        qa.contains("git status --porcelain --untracked-files=all -- ':(glob)pacts/*.json'"), qa);
+    // A stale pact is a stale-outputs line naming the kind and its regenerate command.
+    assertTrue(qa.contains("--kind pacts-go"), qa);
+    assertTrue(qa.contains("printf '%s\\t%s\\n' pacts-go "), qa);
+    assertTrue(
+        qa.indexOf("echo testing everything but TestOwnPacts")
+            < qa.indexOf("qits-ci: checking pacts-go"),
+        qa);
+  }
+
+  @Test
+  public void theGoServiceQaChecksItsOwnPactsInsteadOfTestingThem() {
+    String recipe = read("release-archetypes/go-service.yml");
+    assertNotNull(recipe);
+    assertTrue(recipe.contains("    check-outputs: [pacts-go]\n"), recipe);
+    // Left out of the gate's own run, or a stale pact would fail there as a test and the check
+    // that names it would never run.
+    assertTrue(
+        recipe.contains("gotestsum --junitfile \"$reports/go-$tag.xml\" -- \\\n"
+            + "          -skip '^TestOwnPacts$' -coverprofile="),
+        recipe);
+  }
+
+  @Test
   public void theCheckedGeneratorsAreTheAutomationKindFilesScripts() {
     // One text for both: the check cannot disagree with the regeneration.
     for (var check : CiReleaseComposer.packagedOutputChecks().values()) {

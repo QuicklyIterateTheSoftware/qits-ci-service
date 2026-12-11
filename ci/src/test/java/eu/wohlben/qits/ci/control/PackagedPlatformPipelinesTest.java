@@ -127,6 +127,7 @@ public class PackagedPlatformPipelinesTest {
             "ReleaseRequestAutomation",
             "ReleaseRequestAutomation",
             "ReleaseRequestAutomation",
+            "ReleaseRequestAutomation",
             "ReleaseRequestAutomation"),
         packaged().stream()
             .map(file -> triggerParser.parse(file.path(), file.content()).eventName())
@@ -656,6 +657,105 @@ public class PackagedPlatformPipelinesTest {
       assertTrue(matcher.group().contains("--ignore-submodules=none"), matcher.group());
       assertFalse(composed.contains("--force"), kind + ": a forced push");
     }
+  }
+
+  // --- the composed pacts-go automation (qits-3737) ---------------------------------------------
+
+  @Test
+  public void thePactsGoKindReRecordsEveryOwnPactsPackageInUpdateMode(@TempDir Path dir)
+      throws Exception {
+    String path = "ci/src/main/resources/platform-pipelines/automations/pacts-go.yml";
+    String composed = composedKind("pacts-go");
+    CiEventTrigger trigger = triggerParser.parse(path, composed);
+    assertEquals("ReleaseRequestAutomation", trigger.eventName());
+    assertEquals(null, trigger.checkout(), "recorded at main's head, never at the fold");
+    assertTrue(composed.contains("  - kind: { exact: 'pacts-go' }\n"), composed);
+    CiStepDecl step = trigger.pipeline().steps().get(0);
+    assertEquals(null, step.image(), "image: is ignored, and no kind file declares one");
+    assertEquals("", step.user(), "the image's own user, as go-service's QA step");
+    assertEquals(1800, step.timeoutSeconds());
+
+    // The commit is the payload's paths alone; the composition names none of its own.
+    Matcher adds = Pattern.compile("git add[^\n]*").matcher(composed);
+    List<String> found = new java.util.ArrayList<>();
+    while (adds.find()) {
+      found.add(adds.group().strip());
+    }
+    assertEquals(List.of("git add -A -- \"$@\""), found);
+    Matcher guard = GUARD.matcher(composed);
+    assertTrue(guard.find(), "the composed automation has no commit guard");
+    assertTrue(guard.group().contains("--ignore-submodules=none"), guard.group());
+    assertFalse(composed.contains("--force"), "a forced push");
+
+    String script = kindScript(step.script());
+    syntax(dir, script, path + " (the kind's script)");
+    // Only TestOwnPacts: never TestGoldenMasters or the entity docs, which read the same switch.
+    assertFalse(script.contains("go test ./..."), script);
+    assertTrue(script.indexOf("export CGO_ENABLED=1") < script.indexOf("go test"), script);
+
+    Path bin = Files.createDirectories(dir.resolve("bin"));
+    Path log = dir.resolve("go.log");
+    Path go = bin.resolve("go");
+    Files.writeString(
+        go,
+        "#!/bin/sh\necho \"$(pwd -P) QITS_GOLDEN_UPDATE=$QITS_GOLDEN_UPDATE"
+            + " CGO_ENABLED=$CGO_ENABLED $*\" >> "
+            + log
+            + "\n");
+    go.toFile().setExecutable(true);
+    Path kindFile = dir.resolve("kind.sh");
+    Files.writeString(kindFile, script);
+    Path tree = Files.createDirectories(dir.resolve("tree")).toRealPath();
+
+    // A maven repository is not this kind's.
+    Files.writeString(tree.resolve("pom.xml"), "<project/>\n");
+    Run maven = runKind(kindFile, tree, bin);
+    assertEquals(1, maven.code(), maven.out());
+    assertTrue(maven.out().contains("pacts-go re-records a Go repository's pacts"), maven.out());
+    Files.delete(tree.resolve("pom.xml"));
+
+    // No test and no pacts: nothing is recorded, and that passes (the go-service QA check).
+    Files.writeString(tree.resolve("go.mod"), "module example.test/x\n");
+    Run nothing = runKind(kindFile, tree, bin);
+    assertEquals(0, nothing.code(), nothing.out());
+    assertTrue(nothing.out().contains("records no pacts"), nothing.out());
+    assertFalse(Files.exists(log), "go ran with no TestOwnPacts");
+
+    // Pacts and no test that writes them: a failure, not an empty run.
+    Files.createDirectories(tree.resolve("pacts"));
+    Files.writeString(tree.resolve("pacts/x_y.json"), "{}\n");
+    Run orphaned = runKind(kindFile, tree, bin);
+    assertEquals(1, orphaned.code(), orphaned.out());
+    assertTrue(orphaned.out().contains("has no TestOwnPacts"), orphaned.out());
+
+    // Every package with the test, each from its own directory (a nested module's too), and no
+    // other package; vendor/ is not the repository's.
+    for (String pkg : List.of("internal/contracts", "tools/contracts", "vendor/lib")) {
+      Path at = Files.createDirectories(tree.resolve(pkg));
+      Files.writeString(
+          at.resolve("pacts_test.go"), "package contracts\n\nfunc TestOwnPacts(t *testing.T) {}\n");
+    }
+    Files.createDirectories(tree.resolve("other"));
+    Files.writeString(
+        tree.resolve("other/other_test.go"), "package other\n\nfunc TestOther(t *testing.T) {}\n");
+    Run recorded = runKind(kindFile, tree, bin);
+    assertEquals(0, recorded.code(), recorded.out());
+    String flags = " QITS_GOLDEN_UPDATE=true CGO_ENABLED=1 test -count=1 -run ^TestOwnPacts$ .\n";
+    assertEquals(
+        tree.resolve("internal/contracts") + flags + tree.resolve("tools/contracts") + flags,
+        Files.readString(log));
+  }
+
+  private record Run(int code, String out) {}
+
+  private static Run runKind(Path kindFile, Path tree, Path bin) throws Exception {
+    ProcessBuilder builder =
+        new ProcessBuilder("sh", "-eu", kindFile.toString()).directory(tree.toFile());
+    builder.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+    builder.redirectErrorStream(true);
+    Process process = builder.start();
+    String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    return new Run(process.waitFor(), out);
   }
 
   // --- the composed entity-exposure automation (qits-1958) --------------------------------------

@@ -522,6 +522,9 @@ public final class CiReleaseComposer {
             ":(glob)**/testing/browser/routes.json",
             ":(glob)**/testing/browser/freezes/**"));
     paths.put("cli-tapes", List.of(":(glob)tapes/golden/**", ":(glob)tapes/recordings/**"));
+    // A Go consumer's recorded pacts (qits-3737): go-service's QA leaves TestOwnPacts out of its own
+    // run and checks them here, so a stale pact is reported as the pacts-go kind.
+    paths.put("pacts-go", List.of(":(glob)pacts/*.json"));
     return java.util.Collections.unmodifiableMap(paths);
   }
 

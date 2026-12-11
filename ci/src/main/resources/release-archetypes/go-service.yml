@@ -54,6 +54,15 @@
 # in update mode to regenerate the files (their kind files say how). The release's contract-docs
 # call bundles both, as it does for a Java service.
 #
+# OWN PACTS (qits-3737): the consumer pacts the service records, `pacts/*.json`, are written by its
+# TestOwnPacts. The QA step leaves that one test out of its `go test` run and declares
+# `check-outputs: [pacts-go]` instead, which runs the pacts-go automation's script (TestOwnPacts in
+# update mode) after a green run and fails on any change under `pacts/*.json`: a stale pact is then
+# a `stale-outputs` report naming pacts-go and its `qits release-request regenerate` command, not an
+# anonymous test failure. qits-maintenance's pacts-go kind re-records them on a release request's
+# fold before QA, when a bump moved what they are recorded from (a library such as
+# qits-integrations-golib, or a provider's golden masters).
+#
 # A service may also publish Go modules of its own (`- { type: go, name: <module>, path: <dir>,
 # sbom: <dir>/.sbom/sbom.json }`); the release step writes their SBOMs and the platform publishes
 # them, as go-library.yml describes.
@@ -126,9 +135,11 @@ release-request:
 
   # `qits-cli: true` for the deployed pacts: the go.mod-pin fetch below, and the Go provider test,
   # which fetches them itself for the `contracts.provider` it declares.
+  # `check-outputs: [pacts-go]`: the own pacts, checked after the tests (qits-3737, see the header).
   - name: build and test
     timeout-seconds: 2400
     qits-cli: true
+    check-outputs: [pacts-go]
     script: |
       # CGO ON: pact-go links libpact_ffi (owner ruling: pacts through the official pact-go). The
       # ci-slot image carries gcc and the library at /usr/local/lib.
@@ -212,6 +223,8 @@ release-request:
 
       # VET AND TEST EVERY MODULE, and keep going after a failure: a red module's neighbours still
       # report, and the step fails at the end. One JUnit file and one coverprofile per module.
+      # TestOwnPacts is skipped here and run by the pacts-go output check after this script, in
+      # update mode, so a stale pact is reported as that kind (qits-3737).
       for dir in $modules; do
         if [ "$dir" = . ]; then
           tag=root
@@ -223,7 +236,7 @@ release-request:
         echo "go vet and go test in $dir"
         (cd "$dir" && go vet ./...) || status=1
         (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
-          -coverprofile="$reports/$cover" ./...) || status=1
+          -skip '^TestOwnPacts$' -coverprofile="$reports/$cover" ./...) || status=1
       done
       exit "$status"
 

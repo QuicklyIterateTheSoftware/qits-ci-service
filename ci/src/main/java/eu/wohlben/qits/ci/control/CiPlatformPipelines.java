@@ -93,6 +93,7 @@ public class CiPlatformPipelines {
           "estate-pins",
           "golden-recordings-maven",
           "golden-recordings-npm",
+          "pacts-go",
           "screenshot-baselines");
 
   private volatile List<EventTriggerFile> files;
