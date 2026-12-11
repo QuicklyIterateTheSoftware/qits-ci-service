@@ -239,7 +239,11 @@ public class HttpProjectsRepoListing implements CiRepositoryListing {
   /** One catalogue entry as a reference, or null when it names no address this engine can read. */
   private static CiRepoRef refOf(JsonNode entry) {
     CiRepoRef ref =
-        CiRepoRef.of(text(entry, "id"), text(entry, "projectId"), text(entry, "name"));
+        CiRepoRef.of(
+            text(entry, "id"),
+            text(entry, "projectId"),
+            text(entry, "name"),
+            bool(entry, "archived"));
     if (!ref.named()) {
       // No public address ⇒ no content route ⇒ no trigger files to read. Not a candidate. A githost
       // row with no name yet (a bare the follow has not named) is the same case.
@@ -255,6 +259,11 @@ public class HttpProjectsRepoListing implements CiRepositoryListing {
   private static String text(JsonNode entry, String field) {
     JsonNode at = entry == null ? null : entry.get(field);
     return at == null || !at.isTextual() ? null : at.textValue();
+  }
+
+  private static boolean bool(JsonNode entry, String field) {
+    JsonNode at = entry == null ? null : entry.get(field);
+    return at != null && at.isBoolean() && at.booleanValue();
   }
 
   /** {@code <git host>/githost/api/repository-records}. */

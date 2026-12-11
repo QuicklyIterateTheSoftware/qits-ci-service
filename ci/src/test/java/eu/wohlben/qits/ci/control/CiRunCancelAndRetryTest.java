@@ -779,6 +779,76 @@ public class CiRunCancelAndRetryTest extends CiTestSupport {
     inStepZero.get(20, TimeUnit.SECONDS);
   }
 
+  // --- archived repositories (qits-3743) ---------------------------------------------------------
+
+  @Test
+  public void retryingARunInAnArchivedRepositoryIsRefusedWith409() throws Exception {
+    String repo = "archived-" + UUID.randomUUID();
+    fakeRunner.script(0, new CiStepRunner.StepResult(1, false, CiStepRunner.StepOutcome.OK, "red"));
+    String failedId = accept(repo, "rr-a");
+    suiteRunner.awaitIdle();
+    forgetLoadedEntities();
+    assertEquals(CiRunStatus.FAILED, service.requireRun(failedId).status);
+
+    fakeCandidates.setRefs(CiRepoRef.of(repo, "qits", "qits-archived-service", true));
+
+    ConflictException refused =
+        assertThrows(ConflictException.class, () -> service.retry(failedId));
+    assertEquals(409, refused.statusCode());
+    assertTrue(
+        refused.getMessage().contains("qits-archived-service"),
+        "refusal message must name the repository: " + refused.getMessage());
+    assertTrue(
+        refused.getMessage().contains("archived"),
+        "refusal message must state why: " + refused.getMessage());
+    assertEquals(1, service.runsFor(repo).size(), "no retry row was written");
+  }
+
+  @Test
+  public void rerunningAReleaseRequestPhaseInAnArchivedRepositoryIsRefusedWith409()
+      throws Exception {
+    String repo = "archived-" + UUID.randomUUID();
+    fakeRunner.script(0, new CiStepRunner.StepResult(1, false, CiStepRunner.StepOutcome.OK, "red"));
+    String qaId = accept(repo, "rr-a");
+    suiteRunner.awaitIdle();
+    fakeRunner.script(0, new CiStepRunner.StepResult(1, false, CiStepRunner.StepOutcome.OK, "red"));
+    String publishId = service.onEventTrigger(publishRun(repo, "rr-a"));
+    suiteRunner.awaitIdle();
+    forgetLoadedEntities();
+    assertEquals(CiRunStatus.FAILED, service.requireRun(qaId).status);
+    assertEquals(CiRunStatus.FAILED, service.requireRun(publishId).status);
+
+    fakeCandidates.setRefs(CiRepoRef.of(repo, "qits", "qits-archived-service", true));
+
+    ConflictException qaRefused =
+        assertThrows(
+            ConflictException.class,
+            () -> service.retryReleaseRequestPhase(repo, "rr-a", CiRunPhase.RELEASE_REQUEST));
+    assertEquals(409, qaRefused.statusCode());
+    assertTrue(qaRefused.getMessage().contains("qits-archived-service"), qaRefused.getMessage());
+    assertTrue(qaRefused.getMessage().contains("archived"), qaRefused.getMessage());
+
+    ConflictException publishRefused =
+        assertThrows(
+            ConflictException.class,
+            () -> service.retryReleaseRequestPhase(repo, "rr-a", CiRunPhase.RELEASE));
+    assertEquals(409, publishRefused.statusCode());
+    assertTrue(
+        publishRefused.getMessage().contains("qits-archived-service"),
+        publishRefused.getMessage());
+
+    ConflictException onlyIfMissingRefused =
+        assertThrows(
+            ConflictException.class,
+            () -> service.retryReleaseRequestPhase(repo, "rr-missing", CiRunPhase.RELEASE, true));
+    assertEquals(409, onlyIfMissingRefused.statusCode());
+    assertTrue(
+        onlyIfMissingRefused.getMessage().contains("qits-archived-service"),
+        onlyIfMissingRefused.getMessage());
+
+    assertEquals(2, service.runsFor(repo).size(), "no rerun row was written");
+  }
+
   private String accept(String repoId, String requestId) {
     return accept(repoId, requestId, UUID.randomUUID().toString());
   }

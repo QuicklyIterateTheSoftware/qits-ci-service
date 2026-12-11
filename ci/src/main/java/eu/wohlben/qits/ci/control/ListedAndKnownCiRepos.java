@@ -71,6 +71,12 @@ public class ListedAndKnownCiRepos implements CiCandidateRepos {
       byId.put(ref.repoId(), ref);
     }
     for (CiRepoRef ref : catalogue()) {
+      if (ref.archived()) {
+        // An archived repository is never a CI trigger candidate (qits-3743) — even when
+        // KnownCiRepos still carries its repoId from historical runs.
+        byId.remove(ref.repoId());
+        continue;
+      }
       // Named wins: the catalogue's entry carries the public coordinate the known set cannot.
       byId.merge(ref.repoId(), ref, (existing, arriving) -> arriving.named() ? arriving : existing);
     }

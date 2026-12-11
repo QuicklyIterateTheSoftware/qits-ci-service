@@ -99,6 +99,28 @@ public class HttpProjectsRepoListingTest {
   }
 
   @Test
+  public void archivedFlagIsParsedAndDefaultsToFalseWhenAbsent() {
+    // qits-3743: githost includes archived on repository records; absent defaults to false for
+    // rolling-deploy compatibility.
+    body =
+        "{\"repositories\":["
+            + "{\"id\":\"a1\",\"projectId\":\"qits\",\"name\":\"qits-active\",\"archived\":false},"
+            + "{\"id\":\"b2\",\"projectId\":\"qits\",\"name\":\"qits-archived\",\"archived\":true},"
+            + "{\"id\":\"c3\",\"projectId\":\"qits\",\"name\":\"qits-legacy\"}]}";
+
+    List<CiRepoRef> refs = listing().repositories();
+    assertEquals(
+        List.of(
+            CiRepoRef.of("a1", "qits", "qits-active", false),
+            CiRepoRef.of("b2", "qits", "qits-archived", true),
+            CiRepoRef.of("c3", "qits", "qits-legacy", false)),
+        refs);
+    assertFalse(refs.get(0).archived());
+    assertTrue(refs.get(1).archived());
+    assertFalse(refs.get(2).archived());
+  }
+
+  @Test
   public void withNoBearerTheCallFailsClosedAndOpensNoSocket() {
     // Owner ruling 2026-10-18: no pair as a fallback when the client is off.
     assertTrue(listing("http://127.0.0.1:" + port, null).repositories().isEmpty());

@@ -352,13 +352,21 @@ final class PeerContracts {
         new Bound(
             GITHOST,
             GoldenInteraction.of(CANDIDATES, "a project with repository rows", "listRepositoryRecords")
-                .consumes("repositories[].id", "repositories[].projectId", "repositories[].name"),
+                .consumes(
+                    "repositories[].id",
+                    "repositories[].projectId",
+                    "repositories[].name",
+                    "repositories[].archived"),
             HttpProjectsRepoListing.class,
             "repositories",
             (url, recorded) -> {
               List<CiRepoRef> refs = ProjectsClients.repoListing(url).repositories();
               assertFalse(refs.isEmpty(), "the catalogue's repositories are candidates");
-              refs.forEach(ref -> assertTrue(ref.named(), ref + " carries its public name"));
+              refs.forEach(
+                  ref -> {
+                    assertTrue(ref.named(), ref + " carries its public name");
+                    assertFalse(ref.archived(), ref + " is active in the recorded state");
+                  });
             }));
     rows.add(
         new Bound(

@@ -21,12 +21,18 @@ package eu.wohlben.qits.ci.control;
  * @param repoId the git host's storage id — an opaque UUID after the cutover, a slug before it
  * @param projectId the owning project, or null when the event or the listing carried none
  * @param name the repository's addressable name within that project, or null for the same reason
+ * @param archived whether the repository is archived in the platform's repository catalogue
  */
-public record CiRepoRef(String repoId, String projectId, String name) {
+public record CiRepoRef(String repoId, String projectId, String name, boolean archived) {
+
+  /** Convenience constructor for an active (non-archived) repository. */
+  public CiRepoRef(String repoId, String projectId, String name) {
+    this(repoId, projectId, name, false);
+  }
 
   /** A repository known by its storage id alone — the id-addressed arm. */
   public static CiRepoRef of(String repoId) {
-    return new CiRepoRef(repoId, null, null);
+    return new CiRepoRef(repoId, null, null, false);
   }
 
   /**
@@ -35,7 +41,12 @@ public record CiRepoRef(String repoId, String projectId, String name) {
    * eventually check for one.
    */
   public static CiRepoRef of(String repoId, String projectId, String name) {
-    return new CiRepoRef(repoId, blankToNull(projectId), blankToNull(name));
+    return of(repoId, projectId, name, false);
+  }
+
+  /** The same, carrying the catalogue's {@code archived} flag (qits-3743). */
+  public static CiRepoRef of(String repoId, String projectId, String name, boolean archived) {
+    return new CiRepoRef(repoId, blankToNull(projectId), blankToNull(name), archived);
   }
 
   /** Whether this reference carries the full public coordinate, so a name-addressed URL is possible. */

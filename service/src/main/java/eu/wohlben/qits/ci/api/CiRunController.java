@@ -1000,10 +1000,10 @@ public class CiRunController {
   @APIResponse(
       responseCode = "409",
       description =
-          "The run has not finished, so there is nothing to retry yet; it already has a retry that is"
-              + " queued, running or green, which the message names (qits-2164); or it is a"
-              + " release-request automation's run, which a retry would not count for — run `qits"
-              + " release-request regenerate --kind <kind>` instead")
+          "The repository is archived; the run has not finished, so there is nothing to retry yet;"
+              + " it already has a retry that is queued, running or green, which the message names"
+              + " (qits-2164); or it is a release-request automation's run, which a retry would not"
+              + " count for — run `qits release-request regenerate --kind <kind>` instead")
   @APIResponse(
       responseCode = "503",
       description = "A step image's digest could not be resolved; ask again")
@@ -1085,11 +1085,12 @@ public class CiRunController {
   @APIResponse(
       responseCode = "409",
       description =
-          "That phase has no run yet, its newest run is still going, or it succeeded — a succeeded"
-              + " phase has nothing to ask again. A RELEASE phase with no run is first asked for"
-              + " from the release's own SCMRelease, and is refused only when qits-ci recorded no"
-              + " release for the request or the release declares no publish pipeline. With"
-              + " onlyIfMissing, any existing publish run is a 409, whatever its status")
+          "The repository is archived; or that phase has no run yet, its newest run is still going,"
+              + " or it succeeded — a succeeded phase has nothing to ask again. A RELEASE phase"
+              + " with no run is first asked for from the release's own SCMRelease, and is refused"
+              + " only when qits-ci recorded no release for the request or the release declares no"
+              + " publish pipeline. With onlyIfMissing, any existing publish run is a 409, whatever"
+              + " its status")
   @APIResponse(
       responseCode = "503",
       description =

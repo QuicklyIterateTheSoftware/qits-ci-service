@@ -253,6 +253,26 @@ class AgentRetryAccessTest {
   }
 
   @Test
+  @TestSecurity(user = "ticket-agent", roles = {AGENT})
+  @OidcSecurity(
+      claims = {
+        @Claim(key = "aud", value = OWN_AUDIENCE),
+        @Claim(key = QitsClaims.PROJECT, value = PROJECT)
+      })
+  void anArchivedRepositoryRefusesRetryWith409() {
+    // qits-3743: an archived repository is still placed in its project (so the scope check passes
+    // rather than answering 403), and retry refuses with 409 naming the repository.
+    projectsListing.set(CiRepoRef.of(REPO, PROJECT, REPO, true));
+    given()
+        .when()
+        .post("/ci/api/runs/" + finishedRun + "/retry")
+        .then()
+        .statusCode(409)
+        .body("message", org.hamcrest.Matchers.containsString(REPO))
+        .body("message", org.hamcrest.Matchers.containsString("archived"));
+  }
+
+  @Test
   @TestSecurity(user = "alice", roles = {"qits:admin"})
   @OidcSecurity(claims = {@Claim(key = "aud", value = OWN_AUDIENCE)})
   void aSignedInAdminRetriesWithNoProjectClaimAtAll() {

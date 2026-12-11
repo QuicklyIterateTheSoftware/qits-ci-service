@@ -652,7 +652,8 @@ public class CiEventTriggerService {
 
   private Evaluation evaluate(Arrival arrival, Long deadlineNanos, String projectScope) {
     JsonNode payload = CiEventSelectionEvaluator.parsePayload(arrival.payload());
-    List<CiRepoRef> catalogue = candidateRepos.candidates();
+    List<CiRepoRef> catalogue =
+        candidateRepos.candidates().stream().filter(repo -> !repo.archived()).toList();
     if (catalogue.isEmpty()) {
       LOG.debugf("No candidate repositories for event %s — nothing to evaluate", arrival.eventName());
       return new Evaluation(List.of(), 0, List.of(), List.of());
@@ -2150,14 +2151,20 @@ public class CiEventTriggerService {
       String named = payloadRepository(payload);
       CiRepoRef target = named == null ? null : find(candidates, named);
       if (target == null) {
-        LOG.warnf(
-            "Event %s (%s) matched %s in %s, but the repository it names (%s) is not one this"
-                + " platform holds — no run",
-            arrival.eventId(),
-            arrival.eventName(),
-            file.path(),
-            source,
-            named == null ? "none" : named);
+        if (named != null && candidateRepos.archived(named).isPresent()) {
+          LOG.infof(
+              "Event %s (%s) matched %s in %s, but %s is archived — no run",
+              arrival.eventId(), arrival.eventName(), file.path(), source, named);
+        } else {
+          LOG.warnf(
+              "Event %s (%s) matched %s in %s, but the repository it names (%s) is not one this"
+                  + " platform holds — no run",
+              arrival.eventId(),
+              arrival.eventName(),
+              file.path(),
+              source,
+              named == null ? "none" : named);
+        }
         continue;
       }
       String head = heads.get(target.repoId());

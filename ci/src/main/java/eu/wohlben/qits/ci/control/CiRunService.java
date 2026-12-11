@@ -278,6 +278,9 @@ public class CiRunService {
   /** The publish run a release request never got, asked for again by its PUBLISH rerun (qits-3217). */
   @Inject CiPublishReplay publishReplay;
 
+  /** The repository catalogue, read on retry/rerun to refuse archived repositories (qits-3743). */
+  @Inject CiCandidateRepos candidateRepos;
+
   /**
    * The field a release pipeline's version comes out of. It is the triggering event's payload, read
    * by name — {@code SCMRelease} carries it, and a trigger file declaring artifacts against an event
@@ -4203,6 +4206,7 @@ public class CiRunService {
   /** {@link #retry}, carrying the phase a {@link #retryReleaseRequestPhase} press named, or null. */
   private CiRun retry(String runId, PhaseRerun phaseRerun) {
     CiRun source = requireRun(runId);
+    refuseArchivedRepository(source.repoId);
     if (CiAutomationComposer.EVENT.equals(source.triggerEventName)
         && source.status != CiRunStatus.QUEUED
         && source.status != CiRunStatus.RUNNING) {
@@ -4252,6 +4256,7 @@ public class CiRunService {
    */
   private CiRun refire(String runId, String autoRetryReason, PhaseRerun phaseRerun) {
     CiRun source = requireRun(runId);
+    refuseArchivedRepository(source.repoId);
     if (source.status == CiRunStatus.QUEUED || source.status == CiRunStatus.RUNNING) {
       throw new ConflictException(
           "CI run " + runId + " has not finished (" + source.status + ") — nothing to retry yet");
@@ -4325,6 +4330,22 @@ public class CiRunService {
     announceAccepted(accepted);
     announceQueued(retry.id);
     return retry;
+  }
+
+  /**
+   * The 409 for a repository marked archived in the platform's repository catalogue (qits-3743):
+   * no retry or rerun may start CI work for an archived repository.
+   */
+  private void refuseArchivedRepository(String repoId) {
+    candidateRepos
+        .archived(repoId)
+        .ifPresent(
+            archived -> {
+              throw new ConflictException(
+                  "Repository "
+                      + archived.display()
+                      + " is archived — CI retries and reruns are not allowed");
+            });
   }
 
   /**
@@ -4890,6 +4911,7 @@ public class CiRunService {
           "onlyIfMissing applies to the RELEASE phase only — a missing publish run is the one thing"
               + " it starts");
     }
+    refuseArchivedRepository(repoId);
     if (!DbRetry.call(
         "release request phase repository check",
         () -> QuarkusTransaction.requiringNew().call(() -> runs.hasAnyRun(repoId)),
